@@ -8,6 +8,7 @@ import {
 	jettisonItem,
 	updateItem,
 } from "../../cargo.server";
+import { fetchOrgCargoIndex } from "../../cargo-index.server";
 import {
 	applyInventoryImport,
 	importInventoryCsv,
@@ -27,8 +28,10 @@ import { err, ok, type ToolEnvelope } from "../envelope";
 import {
 	decideStockNameMatch,
 	NAME_SEARCH_RECALL_THRESHOLD,
+	resolveStockNameInIndex,
 	STOCK_NAME_MATCH_THRESHOLD,
 	stockNameDisambiguationNote,
+	stockNamesAgree,
 } from "../name-match";
 import {
 	defineSharedTool,
@@ -267,7 +270,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "adjust_cargo_item",
-			description: `Change pantry quantity by a relative delta (e.g. delta:-2 when stock was used or wasted). Floors at 0; the item stays in Cargo. For personal eating / 'I just ate X', use quick_eat_cargo instead (creates a missing line, Manifest snack, optional intake). Provide itemId, or name. An exact case-insensitive name is applied. A semantic match is applied only at or above the cook threshold (${STOCK_NAME_MATCH_THRESHOLD}); a weaker hit returns candidates and does not change quantity. For absolute set (including 0), use update_cargo_item. For bulk add, use preview_inventory_import.`,
+			description: `Change pantry quantity by a relative delta (e.g. delta:-2 when stock was used or wasted). Floors at 0; the item stays in Cargo. For personal eating / 'I just ate X', use quick_eat_cargo instead (creates a missing line, Manifest snack, optional intake). Provide itemId, or name. An exact name is applied, ignoring case, accents and extra spaces, as is a single pantry line with the same food name (plural, word order, prep words). A semantic match is applied only at or above the cook threshold (${STOCK_NAME_MATCH_THRESHOLD}) and only when its name agrees with yours ('milk' can be 'Whole milk'; 'rice' is never 'Rice vinegar'); anything else returns candidates and does not change quantity. For absolute set (including 0), use update_cargo_item. For bulk add, use preview_inventory_import.`,
 			inputSchema: z.object({
 				itemId: UuidSchema.optional(),
 				name: z
@@ -275,7 +278,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 					.min(1)
 					.optional()
 					.describe(
-						`Used when itemId is unknown. Exact case-insensitive name wins. Semantic matches below ${STOCK_NAME_MATCH_THRESHOLD} are not applied.`,
+						`Used when itemId is unknown. An exact name wins (case, accents and spacing ignored). Semantic matches below ${STOCK_NAME_MATCH_THRESHOLD}, or whose name does not agree, are not applied.`,
 					),
 				delta: z
 					.number()
@@ -311,38 +314,107 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 					if (exact) {
 						itemId = exact.id;
 					} else {
-						const results = await findSimilarCargoBatch(
-							env,
-							ctx.organizationId,
-							[a.name],
-							{
-								topK: 3,
-								threshold: NAME_SEARCH_RECALL_THRESHOLD,
-								floor: "recall",
-							},
-						);
-						const matches = (results.get(a.name) ?? []).filter(
-							(match) =>
-								typeof match.itemName !== "string" ||
-								!vectorHitDisagreesOnCut(a.name ?? "", match.itemName),
-						);
-						const floors = await cargoVectorFloors(
-							env,
-							ctx.organizationId,
-							resolveAgentFlagContext(env, ctx),
-						);
-						const decision = decideStockNameMatch(
-							matches,
-							ADJUST_NAME_SCORE_GAP,
-							floors.ingredient,
-						);
-						if (decision.kind === "disambiguate") {
-							const rows = await getCargoByIds(
-								env.DB,
+						// SQLite lower() folds ASCII only. Fold accents, width and
+						// spacing on both sides, then try the pantry key (#13).
+						const index = await fetchOrgCargoIndex(env.DB, ctx.organizationId);
+						const local = resolveStockNameInIndex(index, a.name);
+						if (local.kind === "ambiguous") {
+							return ok("adjust_cargo_item", {
+								adjusted: false,
+								requiresDisambiguation: true,
+								candidates: local.rows.map((row) => ({
+									id: row.id,
+									name: row.name,
+									quantity: row.quantity,
+									unit: row.unit,
+									matchScore: 1,
+								})),
+								note: stockNameDisambiguationNote(
+									a.name,
+									"close_scores",
+									"retry adjust_cargo_item with that itemId",
+								),
+							});
+						}
+						if (local.kind === "use") {
+							itemId = local.row.id;
+						} else {
+							const nameById = new Map(index.map((row) => [row.id, row.name]));
+							const results = await findSimilarCargoBatch(
+								env,
 								ctx.organizationId,
-								decision.matches.map((match) => match.itemId),
+								[a.name],
+								{
+									topK: 3,
+									threshold: NAME_SEARCH_RECALL_THRESHOLD,
+									floor: "recall",
+								},
 							);
-							if (rows.length === 0) {
+							const matches = (results.get(a.name) ?? []).filter(
+								(match) =>
+									typeof match.itemName !== "string" ||
+									!vectorHitDisagreesOnCut(a.name ?? "", match.itemName),
+							);
+							const floors = await cargoVectorFloors(
+								env,
+								ctx.organizationId,
+								resolveAgentFlagContext(env, ctx),
+							);
+							const query = a.name;
+							const decision = decideStockNameMatch(
+								matches,
+								ADJUST_NAME_SCORE_GAP,
+								floors.ingredient,
+								(id) => {
+									const candidate =
+										nameById.get(id) ??
+										matches.find((match) => match.itemId === id)?.itemName;
+									return (
+										typeof candidate === "string" &&
+										stockNamesAgree(query, candidate)
+									);
+								},
+							);
+							if (decision.kind === "disambiguate") {
+								const rows = await getCargoByIds(
+									env.DB,
+									ctx.organizationId,
+									decision.matches.map((match) => match.itemId),
+								);
+								if (rows.length === 0) {
+									return err(
+										"adjust_cargo_item",
+										"not_found",
+										`No pantry item matched "${a.name}".`,
+										{
+											recoveryHint:
+												"Call search_ingredients with a broader query, or list_inventory.",
+										},
+									);
+								}
+								const scoreById = new Map(
+									decision.matches.map(
+										(match) => [match.itemId, match.score] as const,
+									),
+								);
+								return ok("adjust_cargo_item", {
+									adjusted: false,
+									requiresDisambiguation: true,
+									candidates: rows.map((row) => ({
+										id: row.id,
+										name: row.name,
+										quantity: row.quantity,
+										unit: row.unit,
+										matchScore: scoreById.get(row.id) ?? 0,
+									})),
+									note: stockNameDisambiguationNote(
+										a.name,
+										decision.reason,
+										"retry adjust_cargo_item with that itemId",
+									),
+								});
+							}
+							if (decision.kind === "none") {
 								return err(
 									"adjust_cargo_item",
 									"not_found",
@@ -353,40 +425,8 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 									},
 								);
 							}
-							const scoreById = new Map(
-								decision.matches.map(
-									(match) => [match.itemId, match.score] as const,
-								),
-							);
-							return ok("adjust_cargo_item", {
-								adjusted: false,
-								requiresDisambiguation: true,
-								candidates: rows.map((row) => ({
-									id: row.id,
-									name: row.name,
-									quantity: row.quantity,
-									unit: row.unit,
-									matchScore: scoreById.get(row.id) ?? 0,
-								})),
-								note: stockNameDisambiguationNote(
-									a.name,
-									decision.reason,
-									"retry adjust_cargo_item with that itemId",
-								),
-							});
+							itemId = decision.itemId;
 						}
-						if (decision.kind === "none") {
-							return err(
-								"adjust_cargo_item",
-								"not_found",
-								`No pantry item matched "${a.name}".`,
-								{
-									recoveryHint:
-										"Call search_ingredients with a broader query, or list_inventory.",
-								},
-							);
-						}
-						itemId = decision.itemId;
 					}
 				}
 				if (!itemId) {

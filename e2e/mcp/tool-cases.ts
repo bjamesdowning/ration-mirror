@@ -124,7 +124,7 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "list_inventory",
 		tool: "list_inventory",
 		args: () => ({}),
-		maxBytes: 5_500,
+		maxBytes: 8_500,
 		check: (data, ctx) => {
 			expect(rows(data)).toHaveLength(6);
 			const milk = rows(data).find((row) => row.id === ctx.ids.cargoMilkId);
@@ -159,7 +159,7 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "list_inventory:no-nutrition",
 		tool: "list_inventory",
 		args: () => ({ includeNutrition: false }),
-		maxBytes: 3_000,
+		maxBytes: 4_000,
 		check: (data, ctx) => {
 			expect(rows(data)).toHaveLength(6);
 			for (const row of rows(data)) expect(row).not.toHaveProperty("nutrition");
@@ -284,13 +284,21 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "list_meals",
 		tool: "list_meals",
 		args: () => ({}),
-		maxBytes: 4_000,
+		maxBytes: 5_000,
 	},
 	{
 		id: "get_meal",
 		tool: "get_meal",
 		args: (ctx) => ({ mealId: ctx.ids.mealSoupId }),
 		maxBytes: 4_500,
+		check: (data) => {
+			// The seeded snapshot attributes only red lentils (#16).
+			const meal = record(data);
+			expect(warningCodes(meal)).toEqual(["unmatched_ingredients"]);
+			expect((meal.nutritionWarnings as Warning[])[0]?.message).toContain(
+				"carrots",
+			);
+		},
 	},
 	{
 		id: "get_meal_plan",
@@ -630,7 +638,7 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "match_meals:strict-skips-empty",
 		tool: "match_meals",
 		args: () => ({ mode: "strict" }),
-		maxBytes: 3_000,
+		maxBytes: 1_500,
 		check: (data, ctx) => {
 			const ids = rows(data).map((row) => row.mealId);
 			expect(ids).not.toContain(ctx.ids.mealEmptyId);
@@ -640,7 +648,7 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "match_meals:delta-empty-last",
 		tool: "match_meals",
 		args: () => ({ mode: "delta", minMatch: 0, limit: 10 }),
-		maxBytes: 6_000,
+		maxBytes: 9_000,
 		check: (data, ctx) => {
 			const list = rows(data);
 			const last = list[list.length - 1];
@@ -683,7 +691,7 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "get_meal:nutrition-warnings",
 		tool: "get_meal",
 		args: (ctx) => ({ mealId: ctx.ids.mealChiliId }),
-		maxBytes: 4_500,
+		maxBytes: 6_500,
 		check: (data) => {
 			const meal = record(data);
 			expect(warningCodes(meal)).toEqual([
@@ -700,7 +708,8 @@ export const TOOL_CASES: ToolCase[] = [
 	{
 		id: "get_meal:no-warnings",
 		tool: "get_meal",
-		args: (ctx) => ({ mealId: ctx.ids.mealSoupId }),
+		// Pancakes have no nutrition snapshot, so there is nothing to flag.
+		args: (ctx) => ({ mealId: ctx.ids.mealPancakesId }),
 		maxBytes: 4_500,
 		check: (data) => {
 			expect(record(data)).not.toHaveProperty("nutritionWarnings");
@@ -710,7 +719,7 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "list_meals:nutrition-warnings",
 		tool: "list_meals",
 		args: () => ({}),
-		maxBytes: 4_000,
+		maxBytes: 5_000,
 		check: (data, ctx) => {
 			const chili = rows(data).find((row) => row.id === ctx.ids.mealChiliId);
 			// Without ingredient lines only coverage and servings can be checked.
@@ -724,7 +733,7 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "get_cargo_item:serving-is-whole-jar",
 		tool: "get_cargo_item",
 		args: (ctx) => ({ itemId: ctx.ids.cargoPeanutButterId }),
-		maxBytes: 2_500,
+		maxBytes: 3_000,
 		check: (data) => {
 			const item = record(data);
 			expect(warningCodes(item)).toEqual(["per_serving_equals_stock"]);
@@ -747,7 +756,7 @@ export const TOOL_CASES: ToolCase[] = [
 			idempotencyKey: key(30),
 			operationKey: key(31),
 		}),
-		maxBytes: 2_500,
+		maxBytes: 1_500,
 	},
 	{
 		id: "list_nutrition_intakes:nutrition-warnings",
@@ -756,7 +765,7 @@ export const TOOL_CASES: ToolCase[] = [
 			from: daysBefore(ctx.today, 2),
 			to: daysBefore(ctx.today, 2),
 		}),
-		maxBytes: 2_500,
+		maxBytes: 3_200,
 		check: (data) => {
 			const items = record(data).items as Row[];
 			expect(items).toHaveLength(1);

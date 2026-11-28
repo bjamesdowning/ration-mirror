@@ -32,6 +32,12 @@ export type ToolCase = {
 	maxBytes: number;
 	/** The envelope must fail with this error code (the scans still run). */
 	expectError?: string;
+	/**
+	 * Wait until 61 s after the previous call first, so every per-minute rate
+	 * window (mcp_write 15, mcp_list 30, mcp_search 20) starts empty. Set it on
+	 * the first case of a block that would push a category over its limit.
+	 */
+	freshRateWindow?: boolean;
 	check?: (data: unknown, ctx: CaseContext, envelope: Envelope) => void;
 };
 
@@ -55,11 +61,18 @@ const names = (data: unknown) => rows(data).map((row) => row.name);
 const key = (n: number) =>
 	`e2e10000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-/** The UTC day before `today` (the seeded Fuel zone is UTC). */
-const dayBefore = (today: string) =>
-	new Date(Date.parse(`${today}T00:00:00.000Z`) - 86_400_000)
+/** The UTC day `days` before `today` (the seeded Fuel zone is UTC). */
+const daysBefore = (today: string, days: number) =>
+	new Date(Date.parse(`${today}T00:00:00.000Z`) - days * 86_400_000)
 		.toISOString()
 		.slice(0, 10);
+const dayBefore = (today: string) => daysBefore(today, 1);
+
+type Warning = { code: string; message: string };
+const warningCodes = (row: Row | undefined) =>
+	((row?.nutritionWarnings as Warning[] | undefined) ?? []).map(
+		(warning) => warning.code,
+	);
 
 type SummaryDay = { date: string; energyKcal: number };
 const summaryDay = (data: unknown, date: string) =>
@@ -113,7 +126,7 @@ export const TOOL_CASES: ToolCase[] = [
 		args: () => ({}),
 		maxBytes: 5_500,
 		check: (data, ctx) => {
-			expect(rows(data)).toHaveLength(4);
+			expect(rows(data)).toHaveLength(6);
 			const milk = rows(data).find((row) => row.id === ctx.ids.cargoMilkId);
 			expect(typeof milk?.expiresAt).toBe("string");
 			expect(milk?.nutrition).toBeTruthy();
@@ -148,7 +161,7 @@ export const TOOL_CASES: ToolCase[] = [
 		args: () => ({ includeNutrition: false }),
 		maxBytes: 3_000,
 		check: (data, ctx) => {
-			expect(rows(data)).toHaveLength(4);
+			expect(rows(data)).toHaveLength(6);
 			for (const row of rows(data)) expect(row).not.toHaveProperty("nutrition");
 			expect(ctx.bytes("list_inventory:no-nutrition")).toBeLessThan(
 				ctx.bytes("list_inventory"),
@@ -271,7 +284,7 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "list_meals",
 		tool: "list_meals",
 		args: () => ({}),
-		maxBytes: 2_500,
+		maxBytes: 4_000,
 	},
 	{
 		id: "get_meal",
@@ -562,5 +575,199 @@ export const TOOL_CASES: ToolCase[] = [
 		}),
 		maxBytes: 1_000,
 		expectError: "not_found",
+	},
+	// Phase 3 (#13): stock writes match exact names whatever the case,
+	// accents, or spacing, and never apply an unrelated name. Milk is 800 ml
+	// after Phase 2.
+	{
+		id: "adjust_cargo_item:case-and-spacing",
+		tool: "adjust_cargo_item",
+		args: () => ({ name: "  whole   MILK ", delta: -100 }),
+		maxBytes: 1_200,
+		freshRateWindow: true,
+		check: (data, ctx) => {
+			expect(data).toMatchObject({
+				adjusted: true,
+				id: ctx.ids.cargoMilkId,
+				previousQuantity: 800,
+				quantity: 700,
+			});
+		},
+	},
+	{
+		id: "adjust_cargo_item:accents",
+		tool: "adjust_cargo_item",
+		// Composed accents; the row is stored decomposed.
+		args: () => ({ name: "CRÈME FRAÎCHE", delta: -50 }),
+		maxBytes: 1_200,
+		check: (data, ctx) => {
+			expect(data).toMatchObject({
+				adjusted: true,
+				id: ctx.ids.cargoCremeId,
+				quantity: 150,
+			});
+		},
+	},
+	{
+		id: "adjust_cargo_item:different-food",
+		tool: "adjust_cargo_item",
+		args: () => ({ name: "oat milk", delta: -1 }),
+		maxBytes: 1_000,
+		expectError: "not_found",
+	},
+	{
+		id: "get_cargo_item:milk-after-adjust",
+		tool: "get_cargo_item",
+		args: (ctx) => ({ itemId: ctx.ids.cargoMilkId }),
+		maxBytes: 2_000,
+		check: (data) => {
+			// Only the exact-name adjust changed it; "oat milk" did not.
+			expect(record(data).quantity).toBe(700);
+		},
+	},
+	// Phase 3 (#14): a Meal with no ingredients is not "100% cookable".
+	{
+		id: "match_meals:strict-skips-empty",
+		tool: "match_meals",
+		args: () => ({ mode: "strict" }),
+		maxBytes: 3_000,
+		check: (data, ctx) => {
+			const ids = rows(data).map((row) => row.mealId);
+			expect(ids).not.toContain(ctx.ids.mealEmptyId);
+		},
+	},
+	{
+		id: "match_meals:delta-empty-last",
+		tool: "match_meals",
+		args: () => ({ mode: "delta", minMatch: 0, limit: 10 }),
+		maxBytes: 6_000,
+		check: (data, ctx) => {
+			const list = rows(data);
+			const last = list[list.length - 1];
+			expect(last).toMatchObject({
+				mealId: ctx.ids.mealEmptyId,
+				needsIngredients: true,
+				canMake: false,
+				matchPercentage: 0,
+			});
+			for (const row of list.slice(0, -1)) {
+				expect(row).not.toHaveProperty("needsIngredients");
+			}
+			// #16 on the same read: the imported chili is flagged.
+			const chili = list.find((row) => row.mealId === ctx.ids.mealChiliId);
+			expect(warningCodes(chili)).toEqual([
+				"low_coverage",
+				"unmatched_ingredients",
+				"servings_default_high_kcal",
+				"salt_without_sodium",
+			]);
+		},
+	},
+	{
+		id: "propose_manifest_plan:no-empty-meals",
+		tool: "propose_manifest_plan",
+		args: () => ({ daysAhead: 7, minMatch: 0 }),
+		maxBytes: 4_000,
+		check: (data, ctx) => {
+			const plan = record(data);
+			const proposed = plan.proposed as Row[];
+			expect(proposed.length).toBeGreaterThan(0);
+			expect(proposed.map((row) => row.mealId)).not.toContain(
+				ctx.ids.mealEmptyId,
+			);
+			expect(plan.skippedNoIngredients).toBe(1);
+		},
+	},
+	// Phase 3 (#16): reads flag numbers that look wrong, values unchanged.
+	{
+		id: "get_meal:nutrition-warnings",
+		tool: "get_meal",
+		args: (ctx) => ({ mealId: ctx.ids.mealChiliId }),
+		maxBytes: 4_500,
+		check: (data) => {
+			const meal = record(data);
+			expect(warningCodes(meal)).toEqual([
+				"low_coverage",
+				"unmatched_ingredients",
+				"servings_default_high_kcal",
+				"salt_without_sodium",
+			]);
+			const [, unmatched] = meal.nutritionWarnings as Warning[];
+			expect(unmatched?.message).toContain("salt, kidney beans");
+			expect(record(record(meal.nutrition).perServing).energyKcal).toBe(2400);
+		},
+	},
+	{
+		id: "get_meal:no-warnings",
+		tool: "get_meal",
+		args: (ctx) => ({ mealId: ctx.ids.mealSoupId }),
+		maxBytes: 4_500,
+		check: (data) => {
+			expect(record(data)).not.toHaveProperty("nutritionWarnings");
+		},
+	},
+	{
+		id: "list_meals:nutrition-warnings",
+		tool: "list_meals",
+		args: () => ({}),
+		maxBytes: 4_000,
+		check: (data, ctx) => {
+			const chili = rows(data).find((row) => row.id === ctx.ids.mealChiliId);
+			// Without ingredient lines only coverage and servings can be checked.
+			expect(warningCodes(chili)).toEqual([
+				"low_coverage",
+				"servings_default_high_kcal",
+			]);
+		},
+	},
+	{
+		id: "get_cargo_item:serving-is-whole-jar",
+		tool: "get_cargo_item",
+		args: (ctx) => ({ itemId: ctx.ids.cargoPeanutButterId }),
+		maxBytes: 2_500,
+		check: (data) => {
+			const item = record(data);
+			expect(warningCodes(item)).toEqual(["per_serving_equals_stock"]);
+			expect(record(record(item.nutrition).perServing).energyKcal).toBe(5880);
+		},
+	},
+	{
+		id: "log_diary_food:big-entry",
+		tool: "log_diary_food",
+		args: (ctx) => ({
+			name: "E2E whole tray bake",
+			energyKcal: 1800,
+			proteinG: 90,
+			carbsG: 150,
+			fatG: 80,
+			amount: 2000,
+			unit: "g",
+			manifestDate: daysBefore(ctx.today, 2),
+			fuelDate: daysBefore(ctx.today, 2),
+			idempotencyKey: key(30),
+			operationKey: key(31),
+		}),
+		maxBytes: 2_500,
+	},
+	{
+		id: "list_nutrition_intakes:nutrition-warnings",
+		tool: "list_nutrition_intakes",
+		args: (ctx) => ({
+			from: daysBefore(ctx.today, 2),
+			to: daysBefore(ctx.today, 2),
+		}),
+		maxBytes: 2_500,
+		check: (data) => {
+			const items = record(data).items as Row[];
+			expect(items).toHaveLength(1);
+			expect(items[0]).toMatchObject({
+				mealName: "E2E whole tray bake",
+				energyKcal: 1800,
+			});
+			expect(warningCodes(items[0])).toEqual([
+				"high_kcal_entry",
+				"high_portion_mass",
+			]);
+		},
 	},
 ];

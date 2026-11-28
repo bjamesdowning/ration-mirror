@@ -28,8 +28,16 @@ export const SEED_IDS = {
 	cargoCheddarId: "e2e00000-0000-4000-8000-000000000021",
 	cargoCarrotsId: "e2e00000-0000-4000-8000-000000000022",
 	cargoRiceId: "e2e00000-0000-4000-8000-000000000023",
+	/** Stored with decomposed accents (NFD), as some imports write it (#13). */
+	cargoCremeId: "e2e00000-0000-4000-8000-000000000024",
+	/** Per-serving nutrition set to the whole 1 kg jar (#16). */
+	cargoPeanutButterId: "e2e00000-0000-4000-8000-000000000025",
 	mealSoupId: "e2e00000-0000-4000-8000-000000000030",
 	mealPancakesId: "e2e00000-0000-4000-8000-000000000031",
+	/** A Meal with no ingredients (#14). */
+	mealEmptyId: "e2e00000-0000-4000-8000-000000000032",
+	/** An imported Meal whose nutrition looks wrong (#16). */
+	mealChiliId: "e2e00000-0000-4000-8000-000000000033",
 	planId: "e2e00000-0000-4000-8000-000000000040",
 	entryCookedId: "e2e00000-0000-4000-8000-000000000041",
 } as const;
@@ -134,6 +142,49 @@ const CARGO_NUTRITION = {
 	perServing: null,
 	fdcId: null,
 	description: "e2e reference food",
+};
+
+/** 588 kcal per 100 g, with perServing set to the whole 1 kg jar (#16). */
+const PEANUT_BUTTER_NUTRITION = {
+	...CARGO_NUTRITION,
+	per100g: {
+		energyKcal: 588,
+		proteinG: 25,
+		fatG: 50,
+		carbG: 20,
+		fiberG: 6,
+		sugarG: 9,
+		satFatG: 10,
+		sodiumMg: 430,
+		saltG: 1.1,
+	},
+	perServing: {
+		energyKcal: 5880,
+		proteinG: 250,
+		fatG: 500,
+		carbG: 200,
+		fiberG: 60,
+		sugarG: 90,
+		satFatG: 100,
+		sodiumMg: 4300,
+		saltG: 11,
+	},
+};
+
+/**
+ * An imported chili: servings left at 1, half the weight matched, and salt
+ * with no sodium. Only "beef mince" (index 0) has an attribution (#16).
+ */
+const CHILI_PER_SERVING = {
+	energyKcal: 2400,
+	proteinG: 150,
+	fatG: 160,
+	carbG: 80,
+	fiberG: 20,
+	sugarG: null,
+	satFatG: null,
+	sodiumMg: null,
+	saltG: null,
 };
 
 export async function seedMcpKitchen(
@@ -272,6 +323,24 @@ export async function seedMcpKitchen(
 			nutrition: CARGO_NUTRITION,
 			createdAt: nowS - 10,
 		},
+		{
+			id: ids.cargoCremeId,
+			name: "Cre\u0300me frai\u0302che",
+			quantity: 200,
+			unit: "g",
+			expiresAt: null,
+			nutrition: null,
+			createdAt: nowS - 8,
+		},
+		{
+			id: ids.cargoPeanutButterId,
+			name: "E2E peanut butter",
+			quantity: 1,
+			unit: "kg",
+			expiresAt: null,
+			nutrition: PEANUT_BUTTER_NUTRITION,
+			createdAt: nowS - 6,
+		},
 	];
 	for (const row of cargoRows) {
 		run(
@@ -337,6 +406,45 @@ export async function seedMcpKitchen(
 		nowS,
 		nowS,
 	);
+	run(
+		`INSERT INTO meal (id, organization_id, name, directions, servings, domain, type, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, 2, 'food', 'recipe', ?, ?)`,
+		ids.mealEmptyId,
+		ids.organizationId,
+		"E2E empty meal",
+		JSON.stringify(["Ingredients still to be added."]),
+		nowS,
+		nowS,
+	);
+	const chiliNutrition = {
+		perServing: CHILI_PER_SERVING,
+		coverage: 0.5,
+		attributions: [
+			{
+				ingredientIndex: 0,
+				ingredientName: "beef mince",
+				fdcId: null,
+				source: "user_override",
+				grams: 500,
+				contribution: CHILI_PER_SERVING,
+			},
+		],
+		computedAt: now.toISOString(),
+		recipeMassG: 1000,
+	};
+	run(
+		`INSERT INTO meal (id, organization_id, name, description, directions, servings, domain, type,
+		   nutrition, nutrition_revision, nutrition_computed_revision, nutrition_status, nutrition_updated_at, created_at, updated_at)
+		 VALUES (?, ?, ?, NULL, ?, 1, 'food', 'recipe', ?, 0, 0, 'current', ?, ?, ?)`,
+		ids.mealChiliId,
+		ids.organizationId,
+		"E2E imported chili",
+		JSON.stringify(["Brown the mince, add beans and salt, simmer."]),
+		JSON.stringify(chiliNutrition),
+		nowS,
+		nowS,
+		nowS,
+	);
 	const ingredients: Array<
 		[mealId: string, name: string, qty: number, unit: string, optional: 0 | 1]
 	> = [
@@ -345,6 +453,9 @@ export async function seedMcpKitchen(
 		[ids.mealPancakesId, "flour", 250, "g", 0],
 		[ids.mealPancakesId, "whole milk", 300, "ml", 0],
 		[ids.mealPancakesId, "blueberries", 100, "g", 1],
+		[ids.mealChiliId, "beef mince", 500, "g", 0],
+		[ids.mealChiliId, "salt", 1, "tsp", 0],
+		[ids.mealChiliId, "kidney beans", 400, "g", 0],
 	];
 	ingredients.forEach(([mealId, name, qty, unit, optional], index) => {
 		run(

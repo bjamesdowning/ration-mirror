@@ -20,7 +20,7 @@ const apiKey = inject("mcpApiKey");
 const seed = inject("mcpSeed");
 const sensitive = sensitiveSeedValues(apiKey);
 
-/** Tools Phases 1-2 reshaped; tools/list must advertise every one of them. */
+/** Tools Phases 1-3 reshaped; tools/list must advertise every one of them. */
 const AFFECTED_TOOLS = [
 	"get_context",
 	"get_billing_summary",
@@ -33,7 +33,16 @@ const AFFECTED_TOOLS = [
 	"quick_eat_cargo",
 	"log_diary_food",
 	"update_diary_food",
+	"adjust_cargo_item",
+	"match_meals",
+	"propose_manifest_plan",
+	"get_meal",
+	"list_meals",
+	"list_nutrition_intakes",
 ];
+
+/** Pause before a `freshRateWindow` case: one full minute after the last call. */
+const RATE_WINDOW_MS = 61_000;
 
 describe("MCP transport", () => {
 	it("rejects a call without credentials", async () => {
@@ -74,6 +83,14 @@ describe("MCP transport", () => {
 		expect(Object.keys(properties ?? {})).toEqual(
 			expect.arrayContaining(["nameContains", "tag", "includeNutrition"]),
 		);
+		// Phase 2 (#11) published fuelDate on update_diary_food; keep it there.
+		const updateDiary = tools.find((tool) => tool.name === "update_diary_food");
+		const updateProperties = (
+			updateDiary?.inputSchema as { properties?: Record<string, unknown> }
+		)?.properties;
+		expect(Object.keys(updateProperties ?? {})).toEqual(
+			expect.arrayContaining(["intakeId", "fuelDate", "fuelTimeZone"]),
+		);
 	});
 });
 
@@ -81,6 +98,7 @@ describe("MCP tool results (agent profile)", () => {
 	const client = new McpTestClient(url, apiKey);
 	const dataByCase = new Map<string, unknown>();
 	const bytesByCase = new Map<string, number>();
+	let lastCallAt = 0;
 	const ctx: CaseContext = {
 		ids: seed.ids,
 		today: seed.today,
@@ -123,41 +141,58 @@ describe("MCP tool results (agent profile)", () => {
 	});
 
 	for (const toolCase of TOOL_CASES) {
-		it(toolCase.id, async () => {
-			const { result, bytes } = await client.callTool(
-				toolCase.tool,
-				toolCase.args(ctx),
-			);
-			const envelope = envelopeOf(result) as Envelope;
-			if (toolCase.expectError) {
-				// Error cases still get every scan below: no ids, ISO dates, size.
-				expect(
-					envelope.ok,
-					`${toolCase.tool} should fail with ${toolCase.expectError}`,
-				).toBe(false);
-				expect(envelope.error?.code).toBe(toolCase.expectError);
-			} else {
-				expect(
-					envelope.ok,
-					`${toolCase.tool} error: ${JSON.stringify(envelope.error)}`,
-				).toBe(true);
-				expect(result.isError).toBe(false);
-			}
-			expect(envelope.tool).toBe(toolCase.tool);
-			bytesByCase.set(toolCase.id, bytes);
-			dataByCase.set(toolCase.id, envelope.data);
+		it(
+			toolCase.id,
+			async () => {
+				if (toolCase.freshRateWindow && lastCallAt > 0) {
+					const waitMs = RATE_WINDOW_MS - (Date.now() - lastCallAt);
+					if (waitMs > 0) {
+						console.log(
+							`[mcp-e2e] waiting ${Math.ceil(waitMs / 1000)} s for fresh rate windows before ${toolCase.id}`,
+						);
+						await new Promise((resolve) => setTimeout(resolve, waitMs));
+					}
+				}
+				const { result, bytes } = await client
+					.callTool(toolCase.tool, toolCase.args(ctx))
+					.finally(() => {
+						lastCallAt = Date.now();
+					});
+				const envelope = envelopeOf(result) as Envelope;
+				if (toolCase.expectError) {
+					// Error cases still get every scan below: no ids, ISO dates, size.
+					expect(
+						envelope.ok,
+						`${toolCase.tool} should fail with ${toolCase.expectError}`,
+					).toBe(false);
+					expect(envelope.error?.code).toBe(toolCase.expectError);
+				} else {
+					expect(
+						envelope.ok,
+						`${toolCase.tool} error: ${JSON.stringify(envelope.error)}`,
+					).toBe(true);
+					expect(result.isError).toBe(false);
+				}
+				expect(envelope.tool).toBe(toolCase.tool);
+				bytesByCase.set(toolCase.id, bytes);
+				dataByCase.set(toolCase.id, envelope.data);
 
-			expect(findDeniedKeys(envelope), "internal id keys in reply").toEqual([]);
-			// The whole tools/call result: text copy, structuredContent, _meta.
-			expect(
-				findSensitiveValues(result, sensitive),
-				"seeded internal id values in reply",
-			).toEqual([]);
-			expect(findBadTimestamps(envelope), "non-ISO timestamps").toEqual([]);
-			expect(bytes, `reply size budget for ${toolCase.id}`).toBeLessThanOrEqual(
-				toolCase.maxBytes,
-			);
-			toolCase.check?.(envelope.data, ctx, envelope);
-		});
+				expect(findDeniedKeys(envelope), "internal id keys in reply").toEqual(
+					[],
+				);
+				// The whole tools/call result: text copy, structuredContent, _meta.
+				expect(
+					findSensitiveValues(result, sensitive),
+					"seeded internal id values in reply",
+				).toEqual([]);
+				expect(findBadTimestamps(envelope), "non-ISO timestamps").toEqual([]);
+				expect(
+					bytes,
+					`reply size budget for ${toolCase.id}`,
+				).toBeLessThanOrEqual(toolCase.maxBytes);
+				toolCase.check?.(envelope.data, ctx, envelope);
+			},
+			toolCase.freshRateWindow ? RATE_WINDOW_MS + 30_000 : undefined,
+		);
 	}
 });

@@ -62,11 +62,17 @@ import {
 	ok,
 } from "../envelope";
 import { mapExpiryCargoItems } from "../expiry-map";
+import { splitMealsNeedingIngredients } from "../meal-match-filter";
 import {
 	cookMatchForScore,
 	NAME_SEARCH_RECALL_THRESHOLD,
 	STOCK_NAME_MATCH_THRESHOLD,
 } from "../name-match";
+import {
+	cargoNutritionWarnings,
+	mealNutritionWarnings,
+	withNutritionWarnings,
+} from "../nutrition-warnings";
 import {
 	getKitchenSummaryOutputSchema,
 	getMealPlanOutputSchema,
@@ -260,7 +266,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_context",
 			description:
-				"Return caller identity (auth method and a readable key name), scopes, capabilities, onboarding, a slim kitchen tier/credits snapshot, and suggested next actions. For full pantry/manifest/supply status prefer get_kitchen_summary.",
+				"Return how the caller signed in (authMethod, plus keyName when the key has a readable name), scopes, capabilities, onboarding, a slim kitchen tier/credits snapshot, temporal (today and expiry semantics), the MCP version, and suggested next actions. It returns no kitchen, user, or key ids. For full pantry/manifest/supply status prefer get_kitchen_summary.",
 			inputSchema: z.object({}),
 			scopes: ["mcp:read"],
 			rateLimitCategory: "mcp_list",
@@ -435,7 +441,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "list_inventory",
 			description:
-				"Retrieve ingredients in the pantry. Cursor-paginated: pass `cursor` from a previous response to fetch the next page. Default limit 100, max 200. Optional UTC expiry filters and expiresAt sort, `nameContains` (case-insensitive substring) and `tag` (one tag slug). expiresAt is an ISO-8601 string or null. Includes the nutrition snapshot when present; pass includeNutrition:false for a lighter page when you only need names and quantities. Keep the same filters when you pass a cursor.",
+				"Retrieve ingredients in the pantry. Cursor-paginated: pass `cursor` from a previous response to fetch the next page. Default limit 100, max 200. Optional UTC expiry filters and expiresAt sort, `nameContains` (case-insensitive substring) and `tag` (one tag slug). expiresAt is an ISO-8601 string or null. Includes the nutrition snapshot when present; pass includeNutrition:false for a lighter page when you only need names and quantities. Keep the same filters when you pass a cursor. nutritionWarnings (only when present) flags numbers that look wrong; confirm them with the person before relying on them.",
 			inputSchema: z.object({
 				domain: z
 					.enum(["food", "household", "alcohol"])
@@ -560,7 +566,10 @@ export function createReadToolDefs(env: McpToolsEnv) {
 					tags: tagsToSlugs(tagMap.get(c.id) ?? []),
 					expiresAt: c.expiresAt,
 					...(includeNutrition && c.nutrition
-						? { nutrition: c.nutrition }
+						? {
+								nutrition: c.nutrition,
+								...withNutritionWarnings(cargoNutritionWarnings(c)),
+							}
 						: {}),
 				}));
 				return ok("list_inventory", mapped, {
@@ -587,7 +596,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_cargo_item",
 			description:
-				"Fetch one pantry item by id (name, quantity, unit, domain, tags, expiresAt, and nutrition when present). Useful before update_cargo_item.",
+				"Fetch one pantry item by id (name, quantity, unit, domain, tags, expiresAt, and nutrition when present). Useful before update_cargo_item. nutritionWarnings (only when present) flags numbers that look wrong; confirm them with the person before relying on them.",
 			inputSchema: z.object({
 				itemId: UuidSchema.describe("Cargo item id"),
 			}),
@@ -616,7 +625,12 @@ export function createReadToolDefs(env: McpToolsEnv) {
 					domain: item.domain,
 					tags: tagsToSlugs(tagMap.get(item.id) ?? []),
 					expiresAt: item.expiresAt,
-					...(item.nutrition ? { nutrition: item.nutrition } : {}),
+					...(item.nutrition
+						? {
+								nutrition: item.nutrition,
+								...withNutritionWarnings(cargoNutritionWarnings(item)),
+							}
+						: {}),
 				});
 			},
 		}),
@@ -830,7 +844,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "list_meals",
 			description:
-				"Galley index (cursor-paginated, default limit 100, max 200). Returns id, name, type, servings, domain, tag slugs, and compact per-serving nutrition. Ingredients are omitted unless includeIngredients is true. Directions and attributions are on get_meal.",
+				"Galley index (cursor-paginated, default limit 100, max 200). Returns id, name, type, servings, domain, tag slugs, and compact per-serving nutrition. Ingredients are omitted unless includeIngredients is true. Directions and attributions are on get_meal. nutritionWarnings (only when present) flags numbers that look wrong; confirm them with the person before relying on them.",
 			inputSchema: z.object({
 				tag: z.string().optional(),
 				domain: z.enum(["food", "household", "alcohol"]).optional(),
@@ -874,8 +888,8 @@ export function createReadToolDefs(env: McpToolsEnv) {
 						includeIngredients,
 					},
 				);
-				const mapped = items.map((m) =>
-					toAgentMealIndexItem(
+				const mapped = items.map((m) => ({
+					...toAgentMealIndexItem(
 						{
 							id: m.id,
 							name: m.name,
@@ -898,7 +912,15 @@ export function createReadToolDefs(env: McpToolsEnv) {
 						},
 						{ includeIngredients },
 					),
-				);
+					...withNutritionWarnings(
+						mealNutritionWarnings({
+							nutrition: m.nutrition,
+							nutritionStatus: m.nutritionStatus,
+							servings: m.servings,
+							ingredients: includeIngredients ? m.ingredients : null,
+						}),
+					),
+				}));
 				return ok("list_meals", mapped, {
 					meta: {
 						nextCursor: nextCursor
@@ -914,7 +936,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_meal",
 			description:
-				"Fetch one Galley meal by id, including directions, ingredients, equipment, and nutrition attributions. Use list_meals to choose an id.",
+				"Fetch one Galley meal by id, including directions, ingredients, equipment, and nutrition attributions. Use list_meals to choose an id. nutritionWarnings (only when present) flags numbers that look wrong; confirm them with the person before relying on them.",
 			inputSchema: z.object({
 				mealId: UuidSchema.describe("Meal id from list_meals"),
 			}),
@@ -953,13 +975,21 @@ export function createReadToolDefs(env: McpToolsEnv) {
 					...(meal.nutritionStatus
 						? { nutritionStatus: meal.nutritionStatus }
 						: {}),
+					...withNutritionWarnings(
+						mealNutritionWarnings({
+							nutrition: meal.nutrition,
+							nutritionStatus: meal.nutritionStatus,
+							servings: meal.servings,
+							ingredients: meal.ingredients,
+						}),
+					),
 				});
 			},
 		}),
 		defineSharedTool({
 			name: "match_meals",
 			description:
-				"Find meals that can be made with the current pantry. Use 'strict' for fully cookable, 'delta' to see partial matches with what's missing. When the user has allergens configured, each result includes allergenFlags; use allergenPolicy 'exclude' to omit unsafe meals. Each result includes servings, nutritionStatus, and compact nutrition.perServing (energyKcal, proteinG, carbsG, fatG, fiberG) plus coverage when known — no attributions. Use with get_nutrition_summary.vsGoal when the user asks what to eat that fits remaining calories. Optional maxEnergyKcal excludes meals whose known per-serving energy is greater than the cap; meals with unknown kcal stay in the list.",
+				"Find meals that can be made with the current pantry. Use 'strict' for fully cookable, 'delta' to see partial matches with what's missing. When the user has allergens configured, each result includes allergenFlags; use allergenPolicy 'exclude' to omit unsafe meals. Each result includes servings, nutritionStatus, and compact nutrition.perServing (energyKcal, proteinG, carbsG, fatG, fiberG) plus coverage when known — no attributions. Use with get_nutrition_summary.vsGoal when the user asks what to eat that fits remaining calories. Optional maxEnergyKcal excludes meals whose known per-serving energy is greater than the cap; meals with unknown kcal stay in the list. Meals with no required ingredients are never listed in strict mode; in delta mode they come last with needsIngredients:true, canMake:false and matchPercentage 0. nutritionWarnings (only when present) flags numbers that look wrong; confirm them with the person before relying on them.",
 			inputSchema: z.object({
 				mode: z.enum(["strict", "delta"]).optional().default("strict"),
 				minMatch: z.number().min(0).max(100).optional().default(50),
@@ -996,19 +1026,26 @@ export function createReadToolDefs(env: McpToolsEnv) {
 				const settings = await getUserSettings(env.DB, ctx.userId);
 				const userAllergens = parseAllergens(settings.allergens);
 				const allergenPolicy = a.allergenPolicy ?? "flag";
-				const queryLimit =
-					allergenPolicy === "exclude" && userAllergens.length > 0
-						? Math.min(MAX_MATCH_MEALS_LIMIT, Math.max(limit, limit * 3))
-						: limit;
+				// Ask for every scored candidate: Meals with no required ingredients
+				// score 100 in the shared matcher and would otherwise take slots
+				// before the filter below drops them (#14).
 				const results = await matchMeals(env, ctx.organizationId, {
 					mode: a.mode ?? "strict",
 					minMatch: a.minMatch ?? 50,
-					limit: queryLimit,
+					limit: MEAL_MATCH_CANDIDATE_CAP,
 					preLimit: MEAL_MATCH_CANDIDATE_CAP,
 					tags: a.tags,
 				});
+				const { ranked, needsIngredients } =
+					splitMealsNeedingIngredients(results);
+				const empty = new Set(needsIngredients);
+				// strict: never list them. delta: after every real match, flagged.
+				const ordered =
+					(a.mode ?? "strict") === "strict"
+						? ranked
+						: [...ranked, ...needsIngredients];
 
-				const mapped = results
+				const mapped = ordered
 					.map((r) => {
 						const ingredientNames = (r.meal.ingredients ?? []).map(
 							(i) => i.ingredientName,
@@ -1018,14 +1055,26 @@ export function createReadToolDefs(env: McpToolsEnv) {
 								? detectAllergens(ingredientNames, userAllergens)
 								: [];
 						const nutrition = compactMealMatchNutrition(r.meal.nutrition);
+						const noIngredients = empty.has(r);
 						return {
 							mealId: r.meal.id,
 							mealName: r.meal.name,
-							matchPercentage: Math.round(r.matchPercentage),
-							canMake: r.canMake,
+							matchPercentage: noIngredients
+								? 0
+								: Math.round(r.matchPercentage),
+							canMake: noIngredients ? false : r.canMake,
+							...(noIngredients ? { needsIngredients: true } : {}),
 							servings: r.meal.servings ?? null,
 							nutritionStatus: r.meal.nutritionStatus ?? null,
 							nutrition,
+							...withNutritionWarnings(
+								mealNutritionWarnings({
+									nutrition: r.meal.nutrition,
+									nutritionStatus: r.meal.nutritionStatus,
+									servings: r.meal.servings,
+									ingredients: r.meal.ingredients,
+								}),
+							),
 							allergenSafe: allergenFlags.length === 0,
 							allergenFlags,
 							missingIngredients: r.missingIngredients.map((m) => ({

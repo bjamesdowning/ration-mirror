@@ -36,6 +36,10 @@ import {
 import type { McpToolContext } from "../auth";
 import { err, featureDisabled, ok } from "../envelope";
 import {
+	intakeNutritionWarnings,
+	withNutritionWarnings,
+} from "../nutrition-warnings";
+import {
 	compactManifestIntakeResult,
 	withPerDayVsGoal,
 } from "../result-shapes";
@@ -164,7 +168,7 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "list_nutrition_intakes",
 			description:
-				"List the caller's personal intake rows for a UTC date range (meal/slot/servings/macros/optional notes and kitchen labels). When nutrition-cross-org-diary is on, includes rows from every kitchen — not only the authorized household. Requires nutrition-goals or nutrition-manifest. Cursor-paginated (default limit 100, max 200). Not medical advice.",
+				"List the caller's personal intake rows for a UTC date range (meal/slot/servings/macros/optional notes and kitchen labels). When nutrition-cross-org-diary is on, includes rows from every kitchen — not only the authorized household. Requires nutrition-goals or nutrition-manifest. Cursor-paginated (default limit 100, max 200). nutritionWarnings (only when present) flags an entry with a very large kcal or portion; confirm it with the person before relying on it. Not medical advice.",
 			inputSchema: z.object({
 				from: z
 					.string()
@@ -217,7 +221,12 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 				);
 				return ok(
 					"list_nutrition_intakes",
-					{ items: result.items },
+					{
+						items: result.items.map((item) => ({
+							...item,
+							...withNutritionWarnings(intakeNutritionWarnings(item)),
+						})),
+					},
 					{
 						meta: { nextCursor: result.nextCursor },
 						outcome: "no_effect",

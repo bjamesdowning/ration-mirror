@@ -29,6 +29,7 @@ import {
 	resolveAgentSurface,
 } from "../agent-flag-context";
 import { err, featureDisabled, ok } from "../envelope";
+import { splitMealsNeedingIngredients } from "../meal-match-filter";
 import {
 	defineSharedTool,
 	type McpToolsEnv,
@@ -48,7 +49,7 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "propose_manifest_plan",
 			description:
-				"Purpose-built read: build a compact week schedule from expiring pantry items + match_meals (delta). Returns a summary proposal — no writes. Follow with commit_manifest_plan after user confirmation.",
+				"Purpose-built read: build a compact week schedule from expiring pantry items + match_meals (delta). Returns a summary proposal — no writes. Meals with no required ingredients are never proposed; skippedNoIngredients counts them. Follow with commit_manifest_plan after user confirmation.",
 			inputSchema: z.object({
 				daysAhead: z.number().int().min(1).max(14).optional().default(7),
 				daysExpiring: z.number().int().min(1).max(14).optional().default(10),
@@ -77,12 +78,20 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 					undefined,
 					now,
 				);
-				const matches = await matchMeals(env, ctx.organizationId, {
+				// Every scored candidate, then drop Meals with no required
+				// ingredients: the shared matcher scores them 100 (#14).
+				const scored = await matchMeals(env, ctx.organizationId, {
 					mode: "delta",
 					minMatch,
-					limit: Math.min(30, daysAhead * mealsPerDay + 5),
+					limit: MEAL_MATCH_CANDIDATE_CAP,
 					preLimit: MEAL_MATCH_CANDIDATE_CAP,
 				});
+				const { ranked, needsIngredients } =
+					splitMealsNeedingIngredients(scored);
+				const matches = ranked.slice(
+					0,
+					Math.min(30, daysAhead * mealsPerDay + 5),
+				);
 				const today = await kitchenTodayForOrganization(
 					env.DB,
 					ctx.organizationId,
@@ -126,6 +135,9 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 						expiresAt: i.expiresAt,
 					})),
 					proposed,
+					...(needsIngredients.length > 0
+						? { skippedNoIngredients: needsIngredients.length }
+						: {}),
 					notes:
 						proposed.length === 0
 							? "No matching meals found. Add recipes to Galley or lower minMatch."

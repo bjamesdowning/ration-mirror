@@ -373,6 +373,71 @@ describe("createNutritionToolDefs", () => {
 		});
 	});
 
+	it("flags a very large entry with nutritionWarnings (#16)", async () => {
+		const { isFeatureEnabled } = await import(
+			"~/lib/feature-flags/flags.server"
+		);
+		vi.mocked(isFeatureEnabled).mockResolvedValue(true);
+		const { getHistory } = await import("~/lib/nutrition/service.server");
+		const row = {
+			entryId: null,
+			manifestDate: "2026-08-01",
+			slotType: null,
+			proteinG: 20,
+			carbsG: 40,
+			fatG: 10,
+			mealId: null,
+			organizationId: "org-1",
+			organizationName: "Test Kitchen",
+			verified: 1,
+			occurredAt: new Date("2026-08-01T12:00:00Z"),
+			notes: null,
+		};
+		vi.mocked(getHistory).mockResolvedValue({
+			items: [
+				{
+					...row,
+					id: "intake-big",
+					mealName: "Whole tray",
+					servings: 1,
+					energyKcal: 2600,
+					loggedAmount: 2.4,
+					loggedUnit: "kg",
+				},
+				{
+					...row,
+					id: "intake-ok",
+					mealName: "Pasta",
+					servings: 2,
+					energyKcal: 1400,
+					loggedAmount: 400,
+					loggedUnit: "g",
+				},
+			],
+			nextCursor: null,
+		} as never);
+
+		const defs = createNutritionToolDefs({} as never);
+		const list = defs.find((d) => d.name === "list_nutrition_intakes");
+		if (!list) throw new Error("expected list_nutrition_intakes");
+		const envelope = await list.handler(baseCtx, {
+			from: "2026-08-01",
+			to: "2026-08-01",
+		});
+		expect(envelope.ok).toBe(true);
+		if (!envelope.ok) return;
+		const [big, fine] = (
+			envelope.data as { items: Array<Record<string, unknown>> }
+		).items;
+		expect(big?.nutritionWarnings).toEqual([
+			expect.objectContaining({ code: "high_kcal_entry" }),
+			expect.objectContaining({ code: "high_portion_mass" }),
+		]);
+		expect(big?.energyKcal).toBe(2600);
+		// 1400 kcal over 2 servings is 700 per serving.
+		expect(fine).not.toHaveProperty("nutritionWarnings");
+	});
+
 	it("requires confirm for clear_manifest_intake", async () => {
 		const defs = createNutritionToolDefs({} as never);
 		const clear = defs.find((d) => d.name === "clear_manifest_intake");

@@ -100,6 +100,7 @@ import { buildSystemFlagContext } from "./feature-flags/context.server";
 import { isFeatureEnabled } from "./feature-flags/flags.server";
 import { normalizeCargoQuantity } from "./format-quantity";
 import type { CargoNutritionOutcome } from "./nutrition/cargo-nutrition.server";
+import { writeCargoNutritionOutcome } from "./nutrition/cargo-nutrition-outcome.server";
 import {
 	NUTRITION_MEAL_RECOMPUTE_CONCURRENCY,
 	NUTRITION_RESOLVE_CONCURRENCY,
@@ -703,6 +704,27 @@ export interface IngestCargoOptions {
 	 * family; otherwise a new Cargo line is created.
 	 */
 	dockMatching?: boolean;
+	/**
+	 * Chef 1.12.1 finding 1: do not look up USDA nutrition on the request path
+	 * for lines that bring no typed nutrition. New lines are created without
+	 * nutrition and report `nutritionOutcome: { status: "pending" }`; merges
+	 * skip the USDA backfill of a target without nutrition. The caller resolves
+	 * them after the commit (see `resolveDockedCargoNutrition`).
+	 */
+	deferNutrition?: boolean;
+	/**
+	 * Chef 1.12.1 finding 1: statements committed in the same D1 batch (one
+	 * transaction) as the Cargo writes, `before` first. Used by the Supply dock
+	 * to claim its operation key and clear the docked Supply Items atomically.
+	 * The Cargo writes are not split into chunks when this is set.
+	 */
+	atomicWith?: {
+		// biome-ignore lint/suspicious/noExplicitAny: Drizzle batch items are heterogeneous
+		before: any[];
+		/** Built from the per-item results (same order as `items`). */
+		// biome-ignore lint/suspicious/noExplicitAny: Drizzle batch items are heterogeneous
+		after: (results: IngestItemResult[]) => any[];
+	};
 }
 
 /** Prefer request context so platform/version Flagship rules match resolve. */
@@ -1066,7 +1088,8 @@ export async function ingestCargoItems(
 	const mergeNutritionByTargetId = new Map<string, NutritionSnapshot | null>();
 
 	const mergeBackfillIndexes: number[] = [];
-	if (nutritionEngineOn) {
+	const deferNutrition = options?.deferNutrition === true;
+	if (nutritionEngineOn && !deferNutrition) {
 		const seenMergeTargets = new Set<string>();
 		for (let i = 0; i < items.length; i++) {
 			const r = resolved[i];
@@ -1091,6 +1114,10 @@ export async function ingestCargoItems(
 			async (i) => {
 				const it = items[i];
 				const r = resolved[i];
+				if (deferNutrition && !it.nutrition) {
+					nutritionOutcomeByIndex.set(i, { status: "pending" });
+					return;
+				}
 				if (it.nutrition) {
 					const raw: NutritionSnapshot = {
 						...it.nutrition,
@@ -1283,7 +1310,27 @@ export async function ingestCargoItems(
 		});
 	}
 
-	if (batchOps.length > 0) {
+	if (options?.atomicWith) {
+		const all = [
+			...options.atomicWith.before,
+			...batchOps,
+			...options.atomicWith.after(results),
+		];
+		if (all.length > 0) {
+			trackD1BatchSize("ingestCargoItems", all.length, {
+				organizationRef: organizationId,
+			});
+			await trackWriteOperation(
+				"ingestCargoItems",
+				async () => {
+					// One batch = one transaction: all of it lands, or none (F1).
+					// biome-ignore lint/suspicious/noExplicitAny: Drizzle batch types are complex
+					await d1.batch(all as [any, ...any[]]);
+				},
+				{ organizationRef: organizationId },
+			);
+		}
+	} else if (batchOps.length > 0) {
 		trackD1BatchSize("ingestCargoItems", batchOps.length, {
 			organizationRef: organizationId,
 		});
@@ -1380,6 +1427,25 @@ export async function ingestCargoItems(
 			} as typeof cargo.$inferSelect;
 		}
 	}
+
+	// Chef 1.12.1 F2: keep why a new line has no nutrition, so get_cargo_item
+	// and list_inventory can show the same warning as this reply.
+	const outcomeWrites = results.flatMap((r) =>
+		r.status === "created" &&
+		r.item &&
+		r.nutritionOutcome &&
+		r.nutritionOutcome.status !== "matched"
+			? [
+					writeCargoNutritionOutcome(
+						env,
+						organizationId,
+						r.item.id,
+						r.nutritionOutcome,
+					),
+				]
+			: [],
+	);
+	if (outcomeWrites.length > 0) await Promise.all(outcomeWrites);
 
 	if (newCargoForVector.length > 0) {
 		const upsertPromise = upsertCargoVectors(
@@ -2484,6 +2550,29 @@ export function summarizeDockedItems(
 	return out;
 }
 
+export type DockSummary = {
+	updated: number;
+	created: number;
+	items: DockedCargoItem[];
+};
+
+function summarizeDock(
+	items: (typeof supplyItem.$inferSelect)[],
+	ingestResults: IngestItemResult[],
+): DockSummary {
+	let updated = 0;
+	let created = 0;
+	for (const r of ingestResults) {
+		if (r.status === "merged") updated += 1;
+		else if (r.status === "created") created += 1;
+	}
+	return {
+		updated,
+		created,
+		items: summarizeDockedItems(items, ingestResults),
+	};
+}
+
 /**
  * Docks purchased supply items into the cargo.
  * Uses ingestCargoItems with the dock rules (#9, `supply-dock-match.ts`):
@@ -2499,6 +2588,20 @@ export async function dockSupplyItems(
 		userId?: string | null;
 		source?: KitchenEventSource;
 		flagContext?: FlagshipEvaluationContext;
+		/** F1: background work (vector upserts) instead of awaiting it. */
+		waitUntil?: (promise: Promise<unknown>) => void;
+		/** F1: skip USDA on the request path; see IngestCargoOptions. */
+		deferNutrition?: boolean;
+		/**
+		 * F1: commit these with the Cargo writes, the ledger rows and the
+		 * supply_docked events in one D1 batch (one transaction).
+		 */
+		atomicWith?: {
+			// biome-ignore lint/suspicious/noExplicitAny: Drizzle batch items are heterogeneous
+			before: any[];
+			/** Built from the dock summary, so it can store the reply. */
+			after: (summary: DockSummary) => unknown[];
+		};
 	},
 ) {
 	const d1 = drizzle(env.DB);
@@ -2519,6 +2622,41 @@ export async function dockSupplyItems(
 		sourceCargoId: it.sourceCargoId,
 	}));
 
+	const buildRecordOps = (ingestResults: IngestItemResult[]) => {
+		const ledgerOps = items.map((it) =>
+			d1.insert(ledger).values({
+				organizationId,
+				amount: 0,
+				reason: `dock: ${it.name} (+${it.quantity} ${it.unit})`,
+			}),
+		);
+		const dockEvents = items.map((it, index) => {
+			const ingest = ingestResults[index];
+			const cargoId = ingest?.item?.id ?? ingest?.mergedInto?.id ?? null;
+			return buildSupplyDockedEvent({
+				organizationId,
+				userId: options?.userId,
+				itemName: it.name,
+				quantity: it.quantity,
+				unit: it.unit,
+				domain: it.domain ?? undefined,
+				cargoId,
+				sourceCargoId: it.sourceCargoId,
+				source: options?.source,
+			});
+		});
+		const { budgeted: eventBudgeted } = buildKitchenEventInserts(
+			d1,
+			dockEvents,
+		);
+		// Ledger single-row inserts ~4 binds; kitchen_event multi-row inserts are dense.
+		return [
+			...ledgerOps.map((stmt) => ({ bindCount: 4, value: stmt })),
+			...eventBudgeted,
+		];
+	};
+
+	const atomicWith = options?.atomicWith;
 	const ingestResults = await ingestCargoItems(
 		env,
 		organizationId,
@@ -2528,6 +2666,19 @@ export async function dockSupplyItems(
 			userId: options?.userId,
 			flagContext: options?.flagContext,
 			dockMatching: true,
+			waitUntil: options?.waitUntil,
+			deferNutrition: options?.deferNutrition,
+			...(atomicWith
+				? {
+						atomicWith: {
+							before: atomicWith.before,
+							after: (ingested: IngestItemResult[]) => [
+								...buildRecordOps(ingested).map((op) => op.value),
+								...atomicWith.after(summarizeDock(items, ingested)),
+							],
+						},
+					}
+				: {}),
 		},
 	);
 
@@ -2544,44 +2695,12 @@ export async function dockSupplyItems(
 		assertCargoIngestCapacity(ingestResults, capacity);
 	}
 
-	const ledgerOps = items.map((it) =>
-		d1.insert(ledger).values({
-			organizationId,
-			amount: 0,
-			reason: `dock: ${it.name} (+${it.quantity} ${it.unit})`,
-		}),
-	);
+	Object.assign(results, summarizeDock(items, ingestResults));
 
-	const dockEvents = items.map((it, index) => {
-		const ingest = ingestResults[index];
-		const cargoId = ingest?.item?.id ?? ingest?.mergedInto?.id ?? null;
-		return buildSupplyDockedEvent({
-			organizationId,
-			userId: options?.userId,
-			itemName: it.name,
-			quantity: it.quantity,
-			unit: it.unit,
-			domain: it.domain ?? undefined,
-			cargoId,
-			sourceCargoId: it.sourceCargoId,
-			source: options?.source,
-		});
-	});
-	const { budgeted: eventBudgeted } = buildKitchenEventInserts(d1, dockEvents);
-
-	for (const r of ingestResults) {
-		if (r.status === "merged") results.updated += 1;
-		else if (r.status === "created") results.created += 1;
-	}
-	results.items = summarizeDockedItems(items, ingestResults);
-
-	// Ledger single-row inserts ~4 binds; kitchen_event multi-row inserts are dense.
+	// Atomic docks already committed these with the Cargo writes.
+	if (atomicWith) return results;
 	// Budget across the whole batch to stay under D1's 100-param ceiling.
-	const budgeted = [
-		...ledgerOps.map((stmt) => ({ bindCount: 4, value: stmt })),
-		...eventBudgeted,
-	];
-	for (const batch of packByBindBudget(budgeted)) {
+	for (const batch of packByBindBudget(buildRecordOps(ingestResults))) {
 		// biome-ignore lint/suspicious/noExplicitAny: Drizzle batch types are complex
 		await d1.batch(batch as [any, ...any[]]);
 	}

@@ -17,6 +17,7 @@ import {
 } from "./nutrition/fuel-errors";
 import {
 	InvalidListStateError,
+	SupplyDockConflictError,
 	SupplyItemLimitError,
 	SupplyListNotFoundError,
 } from "./supply-list-errors";
@@ -348,6 +349,10 @@ export function handleApiError(error: unknown) {
 			{ error: error.message, code: "list_not_found" as const },
 			{ status: 404 },
 		);
+	}
+
+	if (error instanceof SupplyDockConflictError) {
+		return data({ error: error.message, code: error.code }, { status: 409 });
 	}
 
 	if (error instanceof InvalidListStateError) {

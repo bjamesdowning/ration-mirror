@@ -106,6 +106,10 @@ export const TOOL_CASES: ToolCase[] = [
 			expect(context).not.toHaveProperty("keyPrefix");
 			// A readable key name survives; opaque ones are dropped.
 			expect(context.keyName).toBe("MCP e2e");
+			// Gap 1: a fingerprint of this caller's tools/list.
+			expect(String(record(context.versions).toolsList)).toMatch(
+				/^[0-9a-f]{16}$/,
+			);
 		},
 	},
 	{
@@ -862,6 +866,11 @@ export const TOOL_CASES: ToolCase[] = [
 			const item = record(data);
 			expect(warningCodes(item)).toEqual(["per_serving_equals_stock"]);
 			expect(record(record(item.nutrition).perServing).energyKcal).toBe(5880);
+			// Gap 6: the reply says what perServing covers (one 1 kg jar here).
+			expect(record(item.nutrition).serving).toMatchObject({
+				basis: "one_unit",
+				grams: 1000,
+			});
 			// "butter" and "peanut butter" above did not touch the jar.
 			expect(item.quantity).toBe(1);
 		},
@@ -1141,6 +1150,175 @@ export const TOOL_CASES: ToolCase[] = [
 			expect(
 				(envelope.error as { details?: { field?: string } }).details?.field,
 			).toBe("nutritionOverride.fatG");
+		},
+	},
+	// 1.11.49 live-check gap 2: nutritionOverride inside `meal` was ignored.
+	{
+		id: "update_meal:nested-override",
+		tool: "update_meal",
+		freshRateWindow: true,
+		args: (ctx) => ({
+			meal: {
+				id: ctx.ids.mealPancakesId,
+				name: "E2E pancakes",
+				domain: "food",
+				servings: 4,
+				ingredients: [
+					{ ingredientName: "flour", quantity: 250, unit: "g" },
+					{ ingredientName: "whole milk", quantity: 300, unit: "ml" },
+				],
+				tags: [],
+				nutritionOverride: {
+					energyKcal: 390,
+					proteinG: 11,
+					fatG: 8,
+					carbG: 66,
+				},
+			},
+		}),
+		maxBytes: 3_000,
+		check: (data) => {
+			const nutrition = record(record(data).nutrition);
+			expect(nutrition.source).toBe("user_override");
+			expect(record(nutrition.perServing).energyKcal).toBe(390);
+		},
+	},
+	{
+		id: "update_meal:override-in-both-places",
+		tool: "update_meal",
+		args: (ctx) => ({
+			meal: {
+				id: ctx.ids.mealPancakesId,
+				name: "E2E pancakes",
+				domain: "food",
+				servings: 4,
+				ingredients: [
+					{ ingredientName: "flour", quantity: 250, unit: "g" },
+					{ ingredientName: "whole milk", quantity: 300, unit: "ml" },
+				],
+				tags: [],
+				nutritionOverride: null,
+			},
+			nutritionOverride: { energyKcal: 390, proteinG: 11, fatG: 8, carbG: 66 },
+		}),
+		expectError: "invalid_input",
+		maxBytes: 1_500,
+		check: (_data, _ctx, envelope) => {
+			expect(
+				(envelope.error as { details?: { field?: string } }).details?.field,
+			).toBe("meal.nutritionOverride");
+		},
+	},
+	{
+		id: "update_meal:nested-override-cleared",
+		tool: "update_meal",
+		args: (ctx) => ({
+			meal: {
+				id: ctx.ids.mealPancakesId,
+				name: "E2E pancakes",
+				domain: "food",
+				servings: 4,
+				ingredients: [
+					{ ingredientName: "flour", quantity: 250, unit: "g" },
+					{ ingredientName: "whole milk", quantity: 300, unit: "ml" },
+				],
+				tags: [],
+				nutritionOverride: null,
+			},
+		}),
+		maxBytes: 3_000,
+		check: (data) => {
+			// The clear reply always carries the nutrition block. nutrition-engine
+			// is off in this suite, so the recomputed value is null here.
+			expect(record(data)).toHaveProperty("nutrition");
+			const nutrition = record(data).nutrition as Row | null;
+			expect(nutrition?.source).not.toBe("user_override");
+		},
+	},
+	// 1.11.49 live-check gap 4: "120" was silently coerced to 120.
+	{
+		id: "add_cargo_item:quoted-number-named",
+		tool: "add_cargo_item",
+		args: () => ({
+			name: "E2E oat drink 4",
+			quantity: 1,
+			unit: "l",
+			nutrition: { energyKcal: "46", proteinG: 1, fatG: 1.5, carbG: 6.7 },
+		}),
+		expectError: "invalid_input",
+		maxBytes: 1_500,
+		check: (_data, _ctx, envelope) => {
+			expect(
+				(envelope.error as { details?: { field?: string } }).details?.field,
+			).toBe("nutrition.energyKcal");
+			expect(envelope.error?.message).toContain('not the string "46"');
+		},
+	},
+	// Phase 4 (#9): shared Supply docking. Vectorize never runs here, so this
+	// covers the exact-name merge, a new line, and the per-item reply. The
+	// linked-item and similar-name rules are covered by the SQLite tests.
+	{
+		id: "add_supply_item:dock-kimchi",
+		tool: "add_supply_item",
+		args: () => ({ name: "e2e kimchi", quantity: 100, unit: "g" }),
+		maxBytes: 1_000,
+	},
+	{
+		id: "add_supply_item:dock-new-line",
+		tool: "add_supply_item",
+		args: () => ({ name: "E2E rye flakes", quantity: 500, unit: "g" }),
+		maxBytes: 1_000,
+	},
+	{
+		id: "mark_supply_purchased_bulk:dock",
+		tool: "mark_supply_purchased_bulk",
+		args: (ctx) => ({
+			itemIds: [
+				record(ctx.data("add_supply_item:dock-kimchi")).id,
+				record(ctx.data("add_supply_item:dock-new-line")).id,
+			],
+		}),
+		maxBytes: 1_500,
+		check: (data) => {
+			expect(record(data).updated).toBe(2);
+		},
+	},
+	{
+		id: "complete_supply_list:dock",
+		tool: "complete_supply_list",
+		args: () => ({ confirm: true }),
+		maxBytes: 3_000,
+		check: (data, ctx) => {
+			const reply = record(data);
+			expect(reply.summary).toEqual({ updated: 1, created: 1 });
+			const items = reply.items as Row[];
+			const kimchi = record(record(ctx.data("add_cargo_item:kimchi")).item);
+			expect(items).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						name: "e2e kimchi",
+						status: "merged",
+						matchedBy: "exact_name",
+						mergedInto: { id: kimchi.id, name: "E2E kimchi" },
+					}),
+					expect.objectContaining({
+						name: "E2E rye flakes",
+						status: "created",
+					}),
+				]),
+			);
+		},
+	},
+	{
+		id: "get_cargo_item:kimchi-after-dock",
+		tool: "get_cargo_item",
+		args: (ctx) => ({
+			itemId: record(record(ctx.data("add_cargo_item:kimchi")).item).id,
+		}),
+		maxBytes: 3_000,
+		check: (data) => {
+			// 300 g added, 100 g used by adjust_cargo_item, 100 g docked.
+			expect(record(data).quantity).toBe(300);
 		},
 	},
 ];

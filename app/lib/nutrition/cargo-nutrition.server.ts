@@ -7,7 +7,11 @@ import {
 	projectNullableValuesToLegacy,
 	scaleNullableNutrientValues,
 } from "./scale-nutrients";
-import type { NutritionSnapshot, NutritionSnapshotV2 } from "./types";
+import type {
+	NullableNutrientValues,
+	NutritionSnapshot,
+	NutritionSnapshotV2,
+} from "./types";
 import { isUsdaNutrientProfileUsable } from "./usda-profile-quality";
 
 export type ResolveCargoNutritionOptions = {
@@ -20,7 +24,36 @@ export type ResolveCargoNutritionOptions = {
 	allowAiEstimate?: boolean;
 	organizationId?: string;
 	userId?: string;
+	/**
+	 * Attach a medium-quality USDA match. Only scan review (a person checks the
+	 * numbers before saving) sets this. Every other Cargo path uses the same
+	 * high-confidence bar as Meals and reports `low_confidence` instead.
+	 */
+	acceptMediumMatch?: boolean;
+	/** Receives why nutrition was or wasn't attached (for agent warnings). */
+	onOutcome?: (outcome: CargoNutritionOutcome) => void;
 };
+
+/** Why Cargo nutrition was or wasn't attached on auto-resolve. */
+export type CargoNutritionOutcome =
+	| {
+			status: "matched";
+			matchQuality: string | null;
+			description: string | null;
+	  }
+	| {
+			status: "low_confidence";
+			matchQuality: string | null;
+			description: string | null;
+	  }
+	| { status: "no_nutrition"; description: string | null };
+
+/** All four core macros known. A missing macro is unknown, never 0. */
+export function hasAllCoreMacros(values: NullableNutrientValues): boolean {
+	return (["energyKcal", "proteinG", "fatG", "carbG"] as const).every(
+		(key) => values[key] != null && Number.isFinite(values[key]),
+	);
+}
 
 /**
  * Resolve nutrition for a cargo item name against USDA seed DB.
@@ -40,7 +73,31 @@ export async function resolveAndBuildCargoNutrition(
 		organizationId: opts?.organizationId,
 		userId: opts?.userId,
 	});
-	if (resolved && isUsdaNutrientProfileUsable(resolved.nutrientsPer100g)) {
+	const usable =
+		resolved != null &&
+		isUsdaNutrientProfileUsable(resolved.nutrientsPer100g) &&
+		hasAllCoreMacros(resolved.nutrientsPer100g);
+	const confident =
+		resolved != null &&
+		(resolved.autoAccept !== false || opts?.acceptMediumMatch === true);
+	if (resolved && usable && !confident) {
+		opts?.onOutcome?.({
+			status: "low_confidence",
+			matchQuality: resolved.matchQuality ?? null,
+			description: resolved.description ?? null,
+		});
+	} else if (resolved && !usable) {
+		opts?.onOutcome?.({
+			status: "no_nutrition",
+			description: resolved.description ?? null,
+		});
+	}
+	if (resolved && usable && confident) {
+		opts?.onOutcome?.({
+			status: "matched",
+			matchQuality: resolved.matchQuality ?? null,
+			description: resolved.description ?? null,
+		});
 		let householdPerServing = null;
 		if (resolved.fdcId != null) {
 			const household = await resolveHouseholdServingGrams(env, resolved.fdcId);
@@ -74,6 +131,9 @@ export async function resolveAndBuildCargoNutrition(
 		});
 	}
 
+	if (!resolved) {
+		opts?.onOutcome?.({ status: "no_nutrition", description: null });
+	}
 	return null;
 }
 

@@ -905,4 +905,242 @@ export const TOOL_CASES: ToolCase[] = [
 			]);
 		},
 	},
+	// #33: nutrition accuracy. nutrition-engine is off in this suite, so these
+	// cases cover validation, reply shape and ordering; the numbers themselves
+	// are covered by unit tests.
+	{
+		id: "search_ingredients:sorted-with-reason",
+		tool: "search_ingredients",
+		freshRateWindow: true,
+		// Stub: E2E peanut butter 0.95, Unsalted butter 0.96 (index order).
+		args: () => ({ query: "peanut butter" }),
+		maxBytes: 4_000,
+		check: (data, ctx) => {
+			const matches = record(data).matches as Row[];
+			expect(matches.map((row) => row.id)).toEqual([
+				ctx.ids.cargoButterId,
+				ctx.ids.cargoPeanutButterId,
+			]);
+			expect(matches[0]).toMatchObject({
+				matchScore: 0.96,
+				cookMatch: false,
+				reason: "name_disagrees",
+			});
+			expect(matches[1]).toMatchObject({
+				cookMatch: true,
+				reason: "semantic_match",
+			});
+		},
+	},
+	{
+		id: "search_ingredients:exact-first",
+		tool: "search_ingredients",
+		// Stub returns Honey 0.95 for this name; the pantry's exact name leads.
+		args: () => ({ query: "e2e KIMCHI" }),
+		maxBytes: 4_000,
+		check: (data, ctx) => {
+			const matches = record(data).matches as Row[];
+			const added = record(record(ctx.data("add_cargo_item:kimchi")).item);
+			expect(matches[0]).toMatchObject({
+				id: added.id,
+				matchScore: 1,
+				cookMatch: true,
+				reason: "exact_name",
+			});
+			expect(matches[1]).toMatchObject({
+				id: ctx.ids.cargoHoneyId,
+				cookMatch: false,
+				reason: "name_disagrees",
+			});
+		},
+	},
+	{
+		id: "add_cargo_item:flat-nutrition-aliases",
+		tool: "add_cargo_item",
+		// Label values per 100 ml, two of them under aliases.
+		args: (ctx) => ({
+			name: "E2E oat drink",
+			quantity: 1,
+			unit: "l",
+			expiresAt: daysBefore(ctx.today, -10),
+			nutrition: { calories: 46, protein: 1, fatG: 1.5, carbsG: 6.7 },
+		}),
+		maxBytes: 2_000,
+		check: (data, ctx, envelope) => {
+			const item = record(record(data).item);
+			expect(item.name).toBe("E2E oat drink");
+			expect(String(item.expiresAt)).toContain(daysBefore(ctx.today, -10));
+			expect(
+				(envelope.warnings ?? []).some((w) => w.includes("calories")),
+			).toBe(true);
+		},
+	},
+	{
+		id: "add_cargo_item:per-serving-rejected",
+		tool: "add_cargo_item",
+		args: () => ({
+			name: "E2E oat drink 2",
+			quantity: 1,
+			unit: "l",
+			nutrition: {
+				perServing: { energyKcal: 115, proteinG: 2.5, fatG: 3.8, carbG: 17 },
+			},
+		}),
+		expectError: "invalid_input",
+		maxBytes: 1_500,
+		check: (_data, _ctx, envelope) => {
+			expect(envelope.error?.message).toContain("perServing");
+			expect(
+				(envelope.error as { details?: { field?: string } }).details?.field,
+			).toBe("nutrition.perServing");
+		},
+	},
+	{
+		id: "add_cargo_item:missing-macro-named",
+		tool: "add_cargo_item",
+		args: () => ({
+			name: "E2E oat drink 3",
+			quantity: 1,
+			unit: "l",
+			nutrition: { energyKcal: 46, proteinG: 1, fatG: 1.5 },
+		}),
+		expectError: "invalid_input",
+		maxBytes: 1_500,
+		check: (_data, _ctx, envelope) => {
+			expect(
+				(envelope.error as { details?: { field?: string } }).details?.field,
+			).toBe("nutrition.carbG");
+		},
+	},
+	{
+		id: "update_cargo_item:nutrition-null-clears",
+		tool: "update_cargo_item",
+		args: (ctx) => ({
+			itemId: record(
+				record(ctx.data("add_cargo_item:flat-nutrition-aliases")).item,
+			).id,
+			nutrition: null,
+		}),
+		maxBytes: 1_500,
+		check: (data) => {
+			expect(record(data)).not.toHaveProperty("nutrition");
+		},
+	},
+	{
+		id: "update_cargo_item:bad-expiry-named",
+		tool: "update_cargo_item",
+		args: (ctx) => ({
+			itemId: record(
+				record(ctx.data("add_cargo_item:flat-nutrition-aliases")).item,
+			).id,
+			expiresAt: "next tuesday",
+		}),
+		expectError: "invalid_input",
+		maxBytes: 1_500,
+		check: (_data, _ctx, envelope) => {
+			expect(
+				(envelope.error as { details?: { field?: string } }).details?.field,
+			).toBe("expiresAt");
+		},
+	},
+	{
+		id: "search_foods:shape",
+		tool: "search_foods",
+		args: () => ({ query: "whole milk" }),
+		maxBytes: 4_000,
+		check: (data) => {
+			const candidates = record(data).candidates as Row[];
+			expect(Array.isArray(candidates)).toBe(true);
+			for (const candidate of candidates) {
+				expect(candidate).toHaveProperty("fdcId");
+				expect(candidate).toHaveProperty("complete");
+			}
+		},
+	},
+	{
+		id: "set_nutrition_match:unknown-fdc",
+		tool: "set_nutrition_match",
+		args: (ctx) => ({
+			itemId: record(
+				record(ctx.data("add_cargo_item:flat-nutrition-aliases")).item,
+			).id,
+			fdcId: 999_999_999,
+		}),
+		expectError: "not_found",
+		maxBytes: 1_500,
+		check: (_data, _ctx, envelope) => {
+			expect(
+				(envelope.error as { details?: { field?: string } }).details?.field,
+			).toBe("fdcId");
+		},
+	},
+	{
+		id: "update_meal:nutrition-override",
+		tool: "update_meal",
+		args: (ctx) => ({
+			meal: {
+				id: ctx.ids.mealPancakesId,
+				name: "E2E pancakes",
+				domain: "food",
+				servings: 4,
+				ingredients: [
+					{ ingredientName: "flour", quantity: 250, unit: "g" },
+					{ ingredientName: "whole milk", quantity: 300, unit: "ml" },
+				],
+				tags: [],
+			},
+			nutritionOverride: { energyKcal: 410, proteinG: 12, fatG: 9, carbG: 68 },
+		}),
+		maxBytes: 3_000,
+		check: (data) => {
+			const nutrition = record(record(data).nutrition);
+			expect(nutrition.source).toBe("user_override");
+			expect(record(nutrition.perServing).energyKcal).toBe(410);
+		},
+	},
+	{
+		id: "update_meal:nutrition-override-cleared",
+		tool: "update_meal",
+		args: (ctx) => ({
+			meal: {
+				id: ctx.ids.mealPancakesId,
+				name: "E2E pancakes",
+				domain: "food",
+				servings: 4,
+				ingredients: [
+					{ ingredientName: "flour", quantity: 250, unit: "g" },
+					{ ingredientName: "whole milk", quantity: 300, unit: "ml" },
+				],
+				tags: [],
+			},
+			nutritionOverride: null,
+		}),
+		maxBytes: 3_000,
+		check: (data) => {
+			const nutrition = record(data).nutrition as Row | undefined;
+			expect(nutrition?.source).not.toBe("user_override");
+		},
+	},
+	{
+		id: "update_meal:nutrition-override-bad-field",
+		tool: "update_meal",
+		args: (ctx) => ({
+			meal: {
+				id: ctx.ids.mealPancakesId,
+				name: "E2E pancakes",
+				domain: "food",
+				servings: 4,
+				ingredients: [],
+				tags: [],
+			},
+			nutritionOverride: { energyKcal: 410, proteinG: 12, fatG: -1, carbG: 68 },
+		}),
+		expectError: "invalid_input",
+		maxBytes: 1_500,
+		check: (_data, _ctx, envelope) => {
+			expect(
+				(envelope.error as { details?: { field?: string } }).details?.field,
+			).toBe("nutritionOverride.fatG");
+		},
+	},
 ];

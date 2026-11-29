@@ -40,6 +40,10 @@ const AFFECTED_TOOLS = [
 	"get_meal",
 	"list_meals",
 	"list_nutrition_intakes",
+	"search_ingredients",
+	"update_cargo_item",
+	"search_foods",
+	"set_nutrition_match",
 ];
 
 /** Pause before a `freshRateWindow` case: one full minute after the last call. */
@@ -92,8 +96,59 @@ describe("MCP transport", () => {
 		expect(Object.keys(updateProperties ?? {})).toEqual(
 			expect.arrayContaining(["intakeId", "fuelDate", "fuelTimeZone"]),
 		);
+		// #33: strict clients (ChatGPT) reject $ref/$defs/definitions/allOf and
+		// object anyOf in input schemas. Checked on the live tools/list.
+		const violations = tools.flatMap((tool) =>
+			strictSchemaViolations(tool.inputSchema, tool.name),
+		);
+		expect(violations).toEqual([]);
 	});
 });
+
+const PRIMITIVE_TYPES = new Set([
+	"string",
+	"number",
+	"integer",
+	"boolean",
+	"null",
+]);
+
+/** Paths in a JSON Schema that strict MCP clients reject. */
+function strictSchemaViolations(node: unknown, path: string): string[] {
+	if (Array.isArray(node)) {
+		return node.flatMap((item, i) =>
+			strictSchemaViolations(item, `${path}[${i}]`),
+		);
+	}
+	if (!node || typeof node !== "object") return [];
+	const out: string[] = [];
+	for (const [key, value] of Object.entries(node)) {
+		if (
+			key === "$ref" ||
+			key === "$defs" ||
+			key === "definitions" ||
+			key === "allOf"
+		) {
+			out.push(`${path}.${key}`);
+		}
+		if (key === "anyOf" && Array.isArray(value)) {
+			const ok =
+				value.length === 2 &&
+				value.every(
+					(branch) =>
+						branch &&
+						typeof branch === "object" &&
+						PRIMITIVE_TYPES.has(String((branch as { type?: unknown }).type)),
+				) &&
+				value.some((branch) => (branch as { type?: unknown }).type === "null");
+			if (!ok) out.push(`${path}.anyOf`);
+		}
+		if (key !== "enum" && key !== "const" && key !== "default") {
+			out.push(...strictSchemaViolations(value, `${path}.${key}`));
+		}
+	}
+	return out;
+}
 
 describe("MCP tool results (agent profile)", () => {
 	const client = new McpTestClient(url, apiKey);

@@ -128,6 +128,16 @@ export const COPILOT_TOOL_LABELS: Record<string, CopilotToolLabelSet> = {
 		done: "Updated Cargo",
 		error: "Could not update Cargo",
 	},
+	search_foods: {
+		running: "Looking up USDA foods…",
+		done: "Found USDA foods",
+		error: "USDA lookup failed",
+	},
+	set_nutrition_match: {
+		running: "Setting nutrition match…",
+		done: "Set nutrition match",
+		error: "Could not set nutrition match",
+	},
 	adjust_cargo_item: {
 		running: "Adjusting Cargo…",
 		done: "Adjusted Cargo",

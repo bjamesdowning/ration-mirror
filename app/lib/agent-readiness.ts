@@ -51,6 +51,8 @@ export const MCP_TOOL_GROUPS = [
 			"get_cargo_item",
 			"add_cargo_item",
 			"update_cargo_item",
+			"search_foods",
+			"set_nutrition_match",
 			"adjust_cargo_item",
 			"remove_cargo_item",
 			"get_expiring_items",

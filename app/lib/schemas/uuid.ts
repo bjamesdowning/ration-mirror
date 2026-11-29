@@ -5,12 +5,13 @@ const UUID_RE =
 
 /**
  * UUID field for MCP tool schemas.
- * `format: uuid` plus a shared `$ref` id — no per-field UUID regex in the catalog.
+ * `format: uuid` inline, with no shared `$ref` id: strict MCP clients (ChatGPT)
+ * reject `$ref` / `definitions` / `allOf` in tool schemas. No per-field UUID
+ * regex in the catalog; the check below validates at runtime.
  */
 export const UuidSchema = z
 	.string()
 	.meta({
-		id: "uuid",
 		format: "uuid",
 		description: "UUID",
 	})

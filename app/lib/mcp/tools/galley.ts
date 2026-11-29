@@ -10,6 +10,7 @@ import {
 } from "../../meal-selection.server";
 import { createMeal, deleteMeal, updateMeal } from "../../meals.server";
 import { isPlanFuelActionsEnabled } from "../../nutrition/fast-log-flag.server";
+import { setMealNutritionOverride } from "../../nutrition/persist.server";
 import { kitchenTodayForOrganization } from "../../org-supply-settings.server";
 import { parseDirections } from "../../schemas/directions";
 import { SLOT_TYPES } from "../../schemas/manifest";
@@ -25,6 +26,11 @@ import {
 	resolveAgentFlagContext,
 	resolveAgentSurface,
 } from "../agent-flag-context";
+import {
+	MCP_MEAL_NUTRITION_OVERRIDE_DESCRIPTION,
+	McpMealNutritionOverrideField,
+	readMcpMealNutritionOverride,
+} from "../cargo-nutrition-input";
 import { err, ok } from "../envelope";
 import {
 	defineSharedTool,
@@ -76,14 +82,25 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "update_meal",
 			description:
-				"Update a recipe in the Galley. Round-trip: list_meals → modify → pass complete object including id. The reply echoes each ingredient's isOptional so you can confirm optional lines were kept.",
+				"Update a Meal in the Galley. Round-trip: list_meals → modify → pass the complete meal object including id. The reply echoes each Ingredient's isOptional so you can confirm optional lines were kept. Nutrition is computed from Ingredients; to set it by hand (e.g. the recipe states it), pass nutritionOverride per serving, or null to go back to computed totals. The reply's nutrition.source is user_override while an override is set.",
 			inputSchema: z.object({
 				meal: McpUpdateMealWireSchema,
+				nutritionOverride: McpMealNutritionOverrideField.optional().describe(
+					MCP_MEAL_NUTRITION_OVERRIDE_DESCRIPTION,
+				),
 			}),
 			scopes: ["mcp:galley:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			handler: async (ctx, a) => {
+				const override = readMcpMealNutritionOverride(a.nutritionOverride);
+				if (override?.kind === "invalid") {
+					return err("update_meal", "invalid_input", override.message, {
+						details: { field: override.field },
+						recoveryHint:
+							"Send nutritionOverride as { energyKcal, proteinG, fatG, carbG } per serving, null to clear, or omit it.",
+					});
+				}
 				const submittedName = a.meal.name;
 				const parsed = McpUpdateMealSchema.parse(a.meal);
 				const { id, ...mealInput } = parsed;
@@ -99,10 +116,30 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 						recoveryHint: "Call list_meals to find a valid meal id.",
 					});
 				}
+				let nutrition = updated.nutrition;
+				if (override) {
+					const stored = await setMealNutritionOverride(
+						env,
+						env.DB,
+						id,
+						ctx.organizationId,
+						override.kind === "set" ? override.perServing : null,
+						resolveAgentFlagContext(env, ctx),
+					);
+					nutrition = stored ?? null;
+				}
 				const nameFields = storedMealNameFields(
 					storedMealName(submittedName),
 					updated.name,
 				);
+				const warnings = [
+					...(nameFields.warning ? [nameFields.warning] : []),
+					...(override?.kind === "set" && override.aliasesUsed.length > 0
+						? [
+								`Nutrition aliases mapped to canonical fields: ${override.aliasesUsed.join(", ")}. Prefer energyKcal, proteinG, fatG, carbG.`,
+							]
+						: []),
+				];
 				return ok(
 					"update_meal",
 					{
@@ -122,9 +159,9 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 							isOptional: i.isOptional === true,
 						})),
 						tags: updated.tags,
-						...(updated.nutrition ? { nutrition: updated.nutrition } : {}),
+						...(nutrition ? { nutrition } : {}),
 					},
-					nameFields.warning ? { warnings: [nameFields.warning] } : undefined,
+					warnings.length > 0 ? { warnings } : undefined,
 				);
 			},
 		}),

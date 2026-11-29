@@ -64,11 +64,12 @@ import {
 import { mapExpiryCargoItems } from "../expiry-map";
 import { splitMealsNeedingIngredients } from "../meal-match-filter";
 import {
-	cookMatchForScore,
 	NAME_SEARCH_RECALL_THRESHOLD,
+	rankIngredientSearchHits,
 	STOCK_NAME_MATCH_THRESHOLD,
 } from "../name-match";
 import {
+	agentCargoNutrition,
 	cargoNutritionWarnings,
 	mealNutritionWarnings,
 	withNutritionWarnings,
@@ -351,7 +352,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "search_ingredients",
-			description: `Search pantry ingredients. Tries vector similarity first (recall threshold ${NAME_SEARCH_RECALL_THRESHOLD}), then an exact case-insensitive cargo name when the vector hit is empty. Each hit includes matchScore and cookMatch (true when matchScore is at least ${STOCK_NAME_MATCH_THRESHOLD}, the cook threshold). cookMatch false is a recall hint and does not change stock.`,
+			description: `Search pantry (Cargo) items by name. An exact pantry name (case-insensitive) comes first, then semantic matches (recall threshold ${NAME_SEARCH_RECALL_THRESHOLD}) highest matchScore first. Each hit has matchScore, reason (exact_name, semantic_match, name_disagrees, below_cook_threshold) and cookMatch: true only when matchScore is at least ${STOCK_NAME_MATCH_THRESHOLD} (the cook threshold) and the name agrees with the query ('milk' can be 'Whole milk'; 'rice' is never 'Rice vinegar'). cookMatch false is a recall hint and does not change stock.`,
 			inputSchema: z.object({
 				query: z.string().min(1).describe("The ingredient to search for"),
 				topK: z
@@ -366,76 +367,71 @@ export function createReadToolDefs(env: McpToolsEnv) {
 			rateLimitCategory: "mcp_search",
 			audit: false,
 			handler: async (ctx, a) => {
-				const results = await findSimilarCargoBatch(
-					env,
-					ctx.organizationId,
-					[a.query],
-					{
-						topK: a.topK ?? 5,
+				const topK = a.topK ?? 5;
+				const [results, exact] = await Promise.all([
+					findSimilarCargoBatch(env, ctx.organizationId, [a.query], {
+						topK,
 						threshold: NAME_SEARCH_RECALL_THRESHOLD,
 						floor: "recall",
-					},
-				);
-				const matches = results.get(a.query) || [];
-				if (matches.length === 0) {
-					const exact = await findCargoByExactName(
-						env.DB,
-						ctx.organizationId,
-						a.query,
-					);
-					if (!exact) {
-						return ok(
-							"search_ingredients",
-							{ matches: [] },
-							{
-								meta: { embeddingMayBePending: true },
-								warnings: [
-									"No semantic matches. If the item was just added, embeddings may still be backfilling — try list_inventory or get_cargo_item by id.",
-								],
-							},
-						);
-					}
-					const createdAtMs =
-						exact.createdAt instanceof Date
-							? exact.createdAt.getTime()
-							: Date.parse(String(exact.createdAt));
-					const recent =
-						Number.isFinite(createdAtMs) &&
-						Date.now() - createdAtMs >= 0 &&
-						Date.now() - createdAtMs < SEARCH_EXACT_RECENT_MS;
+					}),
+					findCargoByExactName(env.DB, ctx.organizationId, a.query),
+				]);
+				const vectorMatches = results.get(a.query) || [];
+				if (vectorMatches.length === 0 && !exact) {
 					return ok(
 						"search_ingredients",
+						{ matches: [] },
 						{
-							matches: [
-								{ ...exact, matchScore: 1, cookMatch: cookMatchForScore(1) },
+							meta: { embeddingMayBePending: true },
+							warnings: [
+								"No semantic matches. If the item was just added, embeddings may still be backfilling — try list_inventory or get_cargo_item by id.",
 							],
 						},
-						recent
-							? {
-									meta: { embeddingMayBePending: true },
-									warnings: [
-										"Exact name matched a row written in the last few minutes. Embeddings may still be backfilling.",
-									],
-								}
-							: undefined,
 					);
 				}
-				const matchedIds = matches.map((m) => m.itemId);
-				const cargoRows = await getCargoByIds(
-					env.DB,
-					ctx.organizationId,
-					matchedIds,
+				const cargoRows =
+					vectorMatches.length > 0
+						? await getCargoByIds(
+								env.DB,
+								ctx.organizationId,
+								vectorMatches.map((m) => m.itemId),
+							)
+						: [];
+				const scoreByItemId = new Map(
+					vectorMatches.map((m) => [m.itemId, m.score]),
 				);
-				const scoreByItemId = new Map(matches.map((m) => [m.itemId, m.score]));
-				const items = cargoRows.map((c) => {
-					const matchScore = scoreByItemId.get(c.id) ?? 0;
-					return {
-						...c,
-						matchScore,
-						cookMatch: cookMatchForScore(matchScore),
-					};
-				});
-				return ok("search_ingredients", { matches: items });
+				const items = rankIngredientSearchHits(
+					a.query,
+					exact ?? null,
+					cargoRows.map((row) => ({
+						row,
+						score: scoreByItemId.get(row.id) ?? 0,
+					})),
+					topK,
+				);
+				const exactCreatedMs = exact
+					? exact.createdAt instanceof Date
+						? exact.createdAt.getTime()
+						: Date.parse(String(exact.createdAt))
+					: Number.NaN;
+				const recentExactWithoutVector =
+					exact != null &&
+					!scoreByItemId.has(exact.id) &&
+					Number.isFinite(exactCreatedMs) &&
+					Date.now() - exactCreatedMs >= 0 &&
+					Date.now() - exactCreatedMs < SEARCH_EXACT_RECENT_MS;
+				return ok(
+					"search_ingredients",
+					{ matches: items },
+					recentExactWithoutVector
+						? {
+								meta: { embeddingMayBePending: true },
+								warnings: [
+									"Exact name matched a row written in the last few minutes. Embeddings may still be backfilling.",
+								],
+							}
+						: undefined,
+				);
 			},
 		}),
 		defineSharedTool({
@@ -627,7 +623,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 					expiresAt: item.expiresAt,
 					...(item.nutrition
 						? {
-								nutrition: item.nutrition,
+								nutrition: agentCargoNutrition(item.nutrition),
 								...withNutritionWarnings(cargoNutritionWarnings(item)),
 							}
 						: {}),

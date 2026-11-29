@@ -121,7 +121,7 @@ OAuth issues tokens only through `authorization_code` and `refresh_token`; there
 |------|-------|-------------|
 | `get_billing_summary` | `mcp:read` | Tier, credits, renewal, and billing links. The kitchen appears by name and role, without its id. |
 | `get_context` | `mcp:read` | Return how the caller signed in (`authMethod`, plus `keyName` for an API key with a readable name; OAuth sign-ins usually have no `keyName`, so do not rely on it), scopes, capabilities, onboarding, a slim kitchen tier/credits snapshot, `temporal` (todayUtc, server time, expiry semantics), the MCP version, and suggested next actions. No kitchen, user, or key ids. Safe to call first; for full pantry/Manifest/Supply status use `get_kitchen_summary`. |
-| `search_ingredients` | `mcp:read` | Semantic pantry search (recall 0.60). Each hit includes `matchScore` and `cookMatch` (true at ≥ 0.78). |
+| `search_ingredients` | `mcp:read` | Pantry search: an exact pantry name (case-insensitive) first, then semantic hits (recall 0.60) highest `matchScore` first. Each hit has `matchScore`, `reason` (`exact_name`, `semantic_match`, `name_disagrees`, `below_cook_threshold`) and `cookMatch` (true only at ≥ 0.78 **and** when the name agrees: `rice` is never `Rice vinegar`). |
 | `list_inventory` | `mcp:read` | Cursor-paginated pantry list (default 100, max 200). Optional domain filter, case-insensitive `nameContains`, `tag` slug, UTC `expiresBefore` / `expiresAfter`, and `sortBy: expiresAt`. `expiresAt` is ISO 8601 or `null`. Includes `nutrition` when present; pass `includeNutrition: false` for a smaller page. A row whose per-serving nutrition equals its whole stock, or whose per-100 g values are impossible, carries `nutritionWarnings` (see below). |
 | `get_cargo_item` | `mcp:read` | Fetch one pantry item by id (name, quantity, unit, domain, tags, expiry, nutrition when present, `nutritionWarnings` when the numbers look wrong). |
 | `get_kitchen_summary` | `mcp:read` | Single-call operational snapshot (cargo, manifest, supply, tier/credits). Optional `manifestDays` (1–7). Manifest `status` is `planned` or `cooked`. `loggedByYou` is the caller's plate-up and is omitted without `mcp:nutrition:read`, `nutrition-manifest`, and intake consent. Cooking is not eating. |
@@ -149,8 +149,10 @@ OAuth issues tokens only through `authorization_code` and `refresh_token`; there
 
 | Tool | Scope | Description |
 |------|-------|-------------|
-| `add_cargo_item` | `mcp:inventory:write` | Add a single pantry item (qty > 0). Optional `nutrition` override; when omitted and `nutrition-engine` is on, USDA auto-resolves. No credits; vectors backfilled async, but name writes find the new line at once (see **Name matching**). Implausible nutrition is saved as given and flagged in `item.nutritionWarnings` (an override is only saved while `nutrition-engine` is on). Prefer import tools for bulk. |
-| `update_cargo_item` | `mcp:inventory:write` | Set absolute fields (including optional `nutrition`). Quantity may be **0** (kept as a restock reminder). Implausible nutrition is saved as given and flagged in `nutritionWarnings`. |
+| `add_cargo_item` | `mcp:inventory:write` | Add a single pantry item (qty > 0). Optional `nutrition` per 100 g (see **Cargo nutrition input**); when omitted and `nutrition-engine` is on, USDA auto-resolves, and only a high-confidence match with all four core macros attaches numbers (otherwise `low_confidence` or `no_nutrition`). The reply includes `expiresAt`. No credits; vectors backfilled async, but name writes find the new line at once (see **Name matching**). Implausible nutrition is saved as given and flagged in `item.nutritionWarnings` (an override is only saved while `nutrition-engine` is on). Prefer import tools for bulk. |
+| `update_cargo_item` | `mcp:inventory:write` | Set absolute fields (including optional `nutrition` per 100 g; `nutrition: null` clears it). Quantity may be **0** (kept as a restock reminder). `expiresAt` is an ISO date (`null` clears). When nutrition changes, Meals that use the item are re-totalled in the background and `mealsQueued` says how many. Implausible nutrition is saved as given and flagged in `nutritionWarnings`. |
+| `search_foods` | `mcp:read` | USDA candidates for a food name: `fdcId`, `description`, `matchScore` (0–1, best first), `per100g` (null where USDA lists no value) and `complete`. Read-only. |
+| `set_nutrition_match` | `mcp:inventory:write` | Attach the USDA food the person picked (`itemId`, `fdcId` from `search_foods`). Remembered for the Galley, so later Cargo with the same name gets it too. Returns `mealsQueued`. The food must list all four core macros. |
 | `adjust_cargo_item` | `mcp:inventory:write` | Relative `delta` change (e.g. `-2`). Floors at 0; keeps the row. By `itemId`, or by name against the pantry first and then a semantic match (see **Name matching** below). Anything else returns candidates and does not change quantity. |
 | `remove_cargo_item` | `mcp:inventory:write` | Permanently delete a pantry line. **Requires `confirm: true`.** |
 | `preview_inventory_import` | `mcp:inventory:write` | Dry-run receipt/bulk import — returns `previewToken` and sample rows. Prefer `ration://schemas/inventory-import` for shape. |
@@ -164,7 +166,7 @@ OAuth issues tokens only through `authorization_code` and `refresh_token`; there
 | Tool | Scope | Description |
 |------|-------|-------------|
 | `create_meal` | `mcp:galley:write` | Create a recipe from structured data. |
-| `update_meal` | `mcp:galley:write` | Update a recipe — round-trip via `list_meals` → edit → pass full object. The reply echoes each ingredient's `isOptional`. |
+| `update_meal` | `mcp:galley:write` | Update a Meal — round-trip via `list_meals` → edit → pass full object. The reply echoes each Ingredient's `isOptional`. Optional `nutritionOverride` sets per-serving nutrition by hand (`energyKcal`, `proteinG`, `fatG`, `carbG`, optional micros); it is kept when Ingredients or Cargo change, the reply shows `nutrition.source: "user_override"`, and `null` goes back to computed totals. |
 | `delete_meal` | `mcp:galley:write` | Delete a recipe. **Requires `confirm: true`.** Cascades to ingredients, tags, and linked Manifest entries. |
 | `set_active_meals` | `mcp:galley:write` | Set Galley active selection to exactly these mealIds. Optional `syncSupply`. |
 | `clear_active_meals` | `mcp:galley:write` | Clear all active meal selections. **Requires `confirm: true`.** |
@@ -234,6 +236,10 @@ Why 0.03: vector scores for short names bunch together. On 1.11.47, `"egg"` scor
 
 Anything else changes nothing and returns `requiresDisambiguation: true`, `candidates` (highest `matchScore` first), a `reason` (`same_name`, `close_scores`, `name_disagrees`, or `below_cook_threshold`) and a `note` worded for one or several candidates (or `not_found`). `quick_eat_cargo` creates a new line only when nothing matched at all. Names with no Latin letters (for example 豆腐) match only themselves. Cook deduction and `search_ingredients` are unchanged.
 
+**Cargo nutrition input.** `add_cargo_item` and `update_cargo_item` take `nutrition` as a flat object **per 100 g (or 100 ml)**, as printed on the label's per-100 g column: `energyKcal`, `proteinG`, `fatG`, `carbG` (required), `fiberG`, `sugarG`, `satFatG`, `sodiumMg`, `saltG` (optional; omit when unknown), and `gramsPerUnit` for items counted in units. Aliases `calories`, `protein`, `fat`, `carbs` and `carbsG` are accepted and reported in `warnings`. `perServing` and whole-package totals are rejected. A bad value returns `invalid_input` with `details.field` naming it (for example `nutrition.carbG`). Stored `per100g` is authoritative: a per-serving or package value never overwrites it. Replies add `nutrition.matchQuality` (`user`, `high`, `medium`, `estimate`).
+
+**Strict-client schemas.** Every tool's input schema in `tools/list` is plain JSON Schema with no `$ref`, `$defs`, `definitions` or `allOf`, and `anyOf` only as `[primitive, null]`, so strict clients such as ChatGPT accept it.
+
 **Nutrition warnings.** `get_meal`, `list_meals`, `match_meals`, `get_cargo_item`, `list_inventory`, and `list_nutrition_intakes` add `nutritionWarnings: [{ code, message }]` to a row whose numbers look wrong. The key is absent when there is nothing to flag. `add_cargo_item` and `update_cargo_item` replies carry the Cargo warnings too. Values are never changed and writes are never refused for a warning; confirm a flagged number with the person before relying on it. Meal coverage and unmatched checks ignore ingredients with negligible calories (water, salt, baking powder or soda, spices, dried or fresh herbs, and similar); a bare `pepper` still counts, because it is often a bell pepper.
 
 | Code | When |
@@ -246,6 +252,8 @@ Anything else changes nothing and returns `requiresDisambiguation: true`, `candi
 | `per100g_macros_over_100g` | Cargo: protein + fat + carbs add up to more than 100 g per 100 g. |
 | `per100g_energy_macro_mismatch` | Cargo: kcal per 100 g is far from 4/4/9 kcal per gram of protein, carbs and fat (outside 0.6–1.5× and more than 60 kcal apart). Skipped when all three macros are 0, which older rows use for "unknown". |
 | `per_serving_equals_stock` | Cargo: per-serving energy equals the whole stock (500 g or more), so the serving is probably the pack. |
+| `low_confidence` | Cargo (add reply): USDA found only a medium-confidence match, so the item was saved **without** nutrition. The message names the USDA food. Fix with `search_foods` → `set_nutrition_match`, or send nutrition per 100 g. |
+| `no_nutrition` | Cargo (add reply): no usable USDA match (none, or one missing a core macro; a missing macro is unknown, never 0). Saved without nutrition. |
 | `high_kcal_entry` | Intake: more than 1500 kcal per serving in one entry. |
 | `high_portion_mass` | Intake: more than 1500 g (or ml) in one entry. |
 

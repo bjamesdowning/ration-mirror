@@ -126,9 +126,41 @@ export type McpCreateMealInput = z.infer<typeof McpCreateMealSchema>;
  * MCP wire schema keeps the submitted name. The handler re-parses with
  * {@link McpCreateMealSchema}, which stores that same trimmed name.
  */
-export const McpCreateMealWireSchema = MealSchema.omit({ name: true })
+/**
+ * MCP wire Ingredient: `unit` is a plain string (no enum|string `anyOf`, which
+ * strict clients reject). The handler re-parses with {@link MealSchema}, which
+ * normalizes unit aliases.
+ */
+const McpMealIngredientWireSchema = MealIngredientSchema.extend({
+	unit: z.string().min(1, "Unit is required").describe(UNIT_FIELD_DESCRIPTION),
+});
+
+/**
+ * MCP wire directions: one string in the schema (no string|array `anyOf`).
+ * Arrays of steps are still accepted at runtime and serialized here.
+ */
+const McpDirectionsWireSchema = z.preprocess((value) => {
+	if (value == null) return undefined;
+	if (typeof value === "string") return value;
+	if (!Array.isArray(value)) return value;
+	const steps = parseDirections(value as Parameters<typeof parseDirections>[0]);
+	return steps.length > 0 ? serializeDirections(steps) : undefined;
+}, z
+	.string()
+	.optional()
+	.describe(
+		"Cooking steps as one string, one step per line. A JSON array of step strings is also accepted.",
+	));
+
+export const McpCreateMealWireSchema = MealSchema.omit({
+	name: true,
+	directions: true,
+	ingredients: true,
+})
 	.extend({
 		name: z.string().trim().min(1, "Meal name is required"),
+		directions: McpDirectionsWireSchema,
+		ingredients: z.array(McpMealIngredientWireSchema).default([]),
 	})
 	.superRefine(refineMcpMealTextFields);
 

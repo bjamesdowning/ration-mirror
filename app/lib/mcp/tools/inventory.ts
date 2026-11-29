@@ -19,11 +19,17 @@ import {
 	previewInventoryRemove,
 } from "../../inventory-remove.server";
 import { vectorHitDisagreesOnCut } from "../../matching";
-import { CargoNutritionOverrideSchema } from "../../schemas/nutrition";
 import { UNIT_FIELD_DESCRIPTION, UuidSchema } from "../../schemas/uuid";
 import { coerceToolUnit } from "../../units";
 import { cargoVectorFloors, findSimilarCargoBatch } from "../../vector.server";
 import { resolveAgentFlagContext } from "../agent-flag-context";
+import {
+	MCP_CARGO_NUTRITION_DESCRIPTION,
+	McpCargoNutritionField,
+	type McpNutritionParse,
+	mcpNutritionToSnapshot,
+	readMcpCargoNutrition,
+} from "../cargo-nutrition-input";
 import { err, ok, type ToolEnvelope } from "../envelope";
 import {
 	decideStockNameMatch,
@@ -37,6 +43,8 @@ import {
 	stockNamesAgree,
 } from "../name-match";
 import {
+	agentCargoNutrition,
+	cargoMissingNutritionWarnings,
 	cargoNutritionWarnings,
 	withNutritionWarnings,
 } from "../nutrition-warnings";
@@ -45,6 +53,7 @@ import {
 	type McpToolsEnv,
 	registerSharedMcpTool,
 } from "../tool-runtime";
+import { createNutritionMatchToolDefs } from "./nutrition-match";
 
 const CARGO_QTY_MIN0 = z
 	.number()
@@ -78,12 +87,30 @@ type AdjustCargoItemData = {
 	deltaApplied?: number;
 };
 
+function nutritionInputError(
+	tool: string,
+	input: Extract<McpNutritionParse, { kind: "invalid" }>,
+) {
+	return err(tool, "invalid_input", input.message, {
+		details: { field: input.field },
+		recoveryHint:
+			"Send nutrition per 100 g: energyKcal, proteinG, fatG, carbG (numbers ≥ 0); optional fiberG, sugarG, satFatG, sodiumMg, saltG, gramsPerUnit. Use null to clear on update_cargo_item.",
+	});
+}
+
+function aliasWarnings(input: McpNutritionParse | undefined): string[] {
+	if (input?.kind !== "set" || input.aliasesUsed.length === 0) return [];
+	return [
+		`Nutrition aliases mapped to canonical fields: ${input.aliasesUsed.join(", ")}. Prefer energyKcal, proteinG, fatG, carbG.`,
+	];
+}
+
 export function createInventoryToolDefs(env: McpToolsEnv) {
 	return [
 		defineSharedTool({
 			name: "add_cargo_item",
 			description:
-				"Add a single pantry item. Skips fuzzy Vectorize merge (no Ration credits). Exact-name merge still applies. For 2+ items or a receipt/list, use preview_inventory_import → apply_inventory_import instead. Quantity must be greater than 0. Optional nutrition override (user_override); when omitted and nutrition-engine is on, USDA is auto-resolved from the item name. Implausible nutrition is saved as given, and item.nutritionWarnings (only when present) flags it, for example over 900 kcal or over 100 g of macros per 100 g; confirm those numbers with the person.",
+				"Add a single Cargo item. Skips fuzzy Vectorize merge (no Ration credits). Exact-name merge still applies. For 2+ items or a receipt/list, use preview_inventory_import → apply_inventory_import instead. Quantity must be greater than 0. Optional nutrition is per 100 g (or 100 ml): energyKcal, proteinG, fatG, carbG required; fiberG, sugarG, satFatG, sodiumMg, saltG optional; gramsPerUnit for counted items. Never send per-serving or package totals. When nutrition is omitted, USDA is matched from the name; only a high-confidence match with all four core macros attaches numbers. Otherwise the item is saved without nutrition and item.nutritionWarnings has low_confidence (a weaker USDA candidate exists; its description is in the message) or no_nutrition; fix it with search_foods → set_nutrition_match, or send nutrition per 100 g. Implausible nutrition is saved as given and flagged in item.nutritionWarnings; confirm those numbers with the person. A bad field returns invalid_input naming it.",
 			inputSchema: z.object({
 				name: z.string().min(1),
 				quantity: z
@@ -96,14 +123,18 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 					.default("food"),
 				tags: z.array(z.string()).optional().default([]),
 				expiresAt: z.string().optional(),
-				nutrition: CargoNutritionOverrideSchema.optional().describe(
-					"Optional nutrition override. When omitted and nutrition-engine is enabled, USDA is auto-resolved from name.",
+				nutrition: McpCargoNutritionField.optional().describe(
+					MCP_CARGO_NUTRITION_DESCRIPTION,
 				),
 			}),
 			scopes: ["mcp:inventory:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			handler: async (ctx, a) => {
+				const nutritionInput = readMcpCargoNutrition(a.nutrition);
+				if (nutritionInput?.kind === "invalid") {
+					return nutritionInputError("add_cargo_item", nutritionInput);
+				}
 				const coerced = coerceToolUnit(a.unit);
 				const results = await ingestCargoItems(
 					env,
@@ -116,17 +147,10 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 							domain: a.domain ?? "food",
 							tags: a.tags ?? [],
 							expiresAt: a.expiresAt ? new Date(a.expiresAt) : undefined,
-							nutrition: a.nutrition
-								? {
-										source: "user_override" as const,
-										confidence: a.nutrition.confidence ?? 1,
-										verified: a.nutrition.verified ?? true,
-										per100g: a.nutrition.per100g ?? null,
-										perServing: a.nutrition.perServing ?? null,
-										fdcId: a.nutrition.fdcId ?? null,
-										description: a.nutrition.description ?? null,
-									}
-								: undefined,
+							nutrition:
+								nutritionInput?.kind === "set"
+									? mcpNutritionToSnapshot(nutritionInput)
+									: undefined,
 						},
 					],
 					{
@@ -157,6 +181,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 				}
 				const warnings = [
 					...(coerced.warning ? [coerced.warning] : []),
+					...aliasWarnings(nutritionInput),
 					"Semantic search may not find this item until embeddings finish backfilling.",
 				];
 				return ok(
@@ -169,14 +194,17 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 									name: result.item.name,
 									quantity: result.item.quantity,
 									unit: result.item.unit,
+									expiresAt: result.item.expiresAt ?? null,
 									...(result.item.nutrition
 										? {
-												nutrition: result.item.nutrition,
+												nutrition: agentCargoNutrition(result.item.nutrition),
 												...withNutritionWarnings(
 													cargoNutritionWarnings(result.item),
 												),
 											}
-										: {}),
+										: withNutritionWarnings(
+												cargoMissingNutritionWarnings(result.nutritionOutcome),
+											)),
 								}
 							: undefined,
 						mergedInto: result.mergedInto,
@@ -196,7 +224,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "update_cargo_item",
 			description:
-				"Set absolute fields on a pantry item (name, quantity, unit, expiry, domain, tags, optional nutrition override). Quantity may be 0 (out of stock; item remains as a restock reminder). Pass expiresAt as null (or empty string) to clear expiry; omit expiresAt to leave it unchanged. When nutrition is omitted and name changes, USDA may auto-resolve if nutrition-engine is on. Use remove_cargo_item only when the user wants the line deleted. For relative changes like 'ate 2', prefer adjust_cargo_item. Implausible nutrition is saved as given, and nutritionWarnings (only when present) flags it; confirm those numbers with the person.",
+				"Set absolute fields on a pantry item (name, quantity, unit, expiry, domain, tags, optional nutrition). Quantity may be 0 (out of stock; item remains as a restock reminder). expiresAt is an ISO date; null (or empty string) clears it; omit it to leave it unchanged. nutrition is per 100 g as printed on the label (never per package); null clears it. When nutrition is omitted and the name changes, USDA may re-match. When nutrition changes, Meals that use this item are re-totalled in the background and mealsQueued says how many. Use remove_cargo_item only when the user wants the line deleted. For relative changes like 'ate 2', prefer adjust_cargo_item. Implausible nutrition is saved as given, and nutritionWarnings (only when present) flags it; confirm those numbers with the person.",
 			inputSchema: z.object({
 				itemId: UuidSchema,
 				name: z.string().min(1).optional(),
@@ -205,14 +233,18 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 				domain: z.enum(["food", "household", "alcohol"]).optional(),
 				tags: z.array(z.string()).optional(),
 				expiresAt: z.string().nullable().optional(),
-				nutrition: CargoNutritionOverrideSchema.optional().describe(
-					"Optional nutrition override (user_override). Omit to leave unchanged (or trigger USDA re-resolve on rename when nutrition-engine is on).",
+				nutrition: McpCargoNutritionField.optional().describe(
+					`${MCP_CARGO_NUTRITION_DESCRIPTION} Pass null to clear the item's nutrition. Omit to leave it unchanged (a rename re-matches USDA).`,
 				),
 			}),
 			scopes: ["mcp:inventory:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			handler: async (ctx, a) => {
+				const nutritionInput = readMcpCargoNutrition(a.nutrition);
+				if (nutritionInput?.kind === "invalid") {
+					return nutritionInputError("update_cargo_item", nutritionInput);
+				}
 				const coerced = a.unit ? coerceToolUnit(a.unit) : undefined;
 				const expiresAt =
 					a.expiresAt === undefined
@@ -220,6 +252,19 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 						: a.expiresAt === null || a.expiresAt === ""
 							? null
 							: new Date(a.expiresAt);
+				if (expiresAt && Number.isNaN(expiresAt.getTime())) {
+					return err(
+						"update_cargo_item",
+						"invalid_input",
+						`expiresAt "${a.expiresAt}" is not a date.`,
+						{
+							details: { field: "expiresAt" },
+							recoveryHint:
+								"Send an ISO date like 2026-12-31, null to clear, or omit it.",
+						},
+					);
+				}
+				let mealsQueued: number | undefined;
 				const updated = await updateItem(
 					env,
 					ctx.organizationId,
@@ -231,21 +276,19 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 						domain: a.domain,
 						tags: a.tags,
 						expiresAt,
-						nutrition: a.nutrition
-							? {
-									source: "user_override" as const,
-									confidence: a.nutrition.confidence ?? 1,
-									verified: a.nutrition.verified ?? true,
-									per100g: a.nutrition.per100g ?? null,
-									perServing: a.nutrition.perServing ?? null,
-									fdcId: a.nutrition.fdcId ?? null,
-									description: a.nutrition.description ?? null,
-								}
-							: undefined,
+						nutrition:
+							nutritionInput?.kind === "set"
+								? mcpNutritionToSnapshot(nutritionInput)
+								: nutritionInput?.kind === "clear"
+									? null
+									: undefined,
 					},
 					{
 						userId: ctx.userId,
 						flagContext: resolveAgentFlagContext(env, ctx),
+						onMealsQueued: (count) => {
+							mealsQueued = count;
+						},
 					},
 				);
 				if (!updated) {
@@ -259,7 +302,11 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 						},
 					);
 				}
-				const warnings = coerced?.warning ? [coerced.warning] : undefined;
+				const warningList = [
+					...(coerced?.warning ? [coerced.warning] : []),
+					...aliasWarnings(nutritionInput),
+				];
+				const warnings = warningList.length > 0 ? warningList : undefined;
 				return ok(
 					"update_cargo_item",
 					{
@@ -271,13 +318,14 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 						expiresAt: updated.expiresAt,
 						...(updated.nutrition
 							? {
-									nutrition: updated.nutrition,
+									nutrition: agentCargoNutrition(updated.nutrition),
 									...withNutritionWarnings(cargoNutritionWarnings(updated)),
 								}
 							: {}),
 						...(coerced?.normalizedFrom
 							? { unitNormalizedFrom: coerced.normalizedFrom }
 							: {}),
+						...(mealsQueued ? { mealsQueued } : {}),
 					},
 					warnings ? { warnings } : undefined,
 				);
@@ -798,6 +846,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 				});
 			},
 		}),
+		...createNutritionMatchToolDefs(env),
 	];
 }
 

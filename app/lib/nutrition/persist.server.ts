@@ -17,6 +17,7 @@ import {
 	type FlagshipEvaluationContext,
 } from "~/lib/feature-flags/context.server";
 import { isFeatureEnabled } from "~/lib/feature-flags/flags.server";
+import { log } from "~/lib/logging.server";
 import { normalizeForNutritionIdentity } from "~/lib/matching";
 import { chunkedQuery } from "~/lib/query-utils.server";
 import type { SupportedUnit } from "~/lib/units";
@@ -26,6 +27,7 @@ import {
 	toSupportedUnit,
 } from "~/lib/units";
 import {
+	hasAllCoreMacros,
 	type ResolveCargoNutritionOptions,
 	resolveAndBuildCargoNutrition,
 } from "./cargo-nutrition.server";
@@ -65,8 +67,12 @@ import type {
 	NutritionSource,
 } from "./types";
 
-/** Cap meal recomputes triggered by a single cargo nutrition update. */
-export const MAX_MEALS_RECOMPUTE_ON_CARGO_NUTRITION = 50;
+/**
+ * Cap on Meal recompute jobs queued by one Cargo nutrition change. Jobs go to
+ * the recompute outbox (not inline work), so this only guards runaway fan-out.
+ * Was 50 over an unordered 500-row sample, which silently skipped Meals (#33).
+ */
+export const MAX_MEALS_RECOMPUTE_ON_CARGO_NUTRITION = 500;
 
 export {
 	isGoalEffectiveOnDate,
@@ -119,6 +125,8 @@ export async function maybeResolveCargoNutrition(
 		allowAiEstimate,
 		organizationId: opts?.organizationId,
 		userId: opts?.userId,
+		acceptMediumMatch: opts?.acceptMediumMatch,
+		onOutcome: opts?.onOutcome,
 	});
 }
 
@@ -245,6 +253,7 @@ export async function recomputeAndStoreMealNutrition(
 			id: schema.meal.id,
 			servings: schema.meal.servings,
 			nutritionRevision: schema.meal.nutritionRevision,
+			nutrition: schema.meal.nutrition,
 		})
 		.from(schema.meal)
 		.where(
@@ -262,6 +271,25 @@ export async function recomputeAndStoreMealNutrition(
 		mealRow.nutritionRevision !== opts.expectedSourceRevision
 	) {
 		throw new Error("stale_revision");
+	}
+
+	// A hand-set Meal override wins over the Ingredient rollup until cleared.
+	const stored = mealRow.nutrition as MealNutritionSnapshot | null;
+	if (stored?.source === "user_override") {
+		await d1
+			.update(schema.meal)
+			.set({
+				nutritionComputedRevision: mealRow.nutritionRevision,
+				nutritionStatus: "current",
+			})
+			.where(
+				and(
+					eq(schema.meal.id, mealId),
+					eq(schema.meal.organizationId, organizationId),
+					eq(schema.meal.nutritionRevision, mealRow.nutritionRevision),
+				),
+			);
+		return stored;
 	}
 
 	const ingredients = await d1
@@ -494,15 +522,20 @@ export async function recomputeAndStoreMealNutrition(
 				// Meal aggregates must stay fail-closed — medium is for scan review only.
 				requireAutoAccept: true,
 			});
+			// A profile missing a core macro is unknown, not 0: leave the
+			// Ingredient unmatched so coverage drops instead of under-counting.
+			const complete = resolved
+				? hasAllCoreMacros(resolved.nutrientsPer100g)
+				: false;
 			return {
 				name: ing.ingredientName,
 				quantity: ing.quantity,
 				unit: (unit ?? ing.unit) as SupportedUnit | null,
-				// Meal aggregate still uses legacy numeric macros; null cores → 0 at this boundary.
-				nutrientsPer100g: resolved
-					? projectNullableValuesToLegacy(resolved.nutrientsPer100g)
-					: null,
-				fdcId: resolved?.fdcId ?? null,
+				nutrientsPer100g:
+					resolved && complete
+						? projectNullableValuesToLegacy(resolved.nutrientsPer100g)
+						: null,
+				fdcId: complete ? (resolved?.fdcId ?? null) : null,
 				source: "usda" as NutritionSource,
 			};
 		},
@@ -548,10 +581,99 @@ export async function recomputeAndStoreMealNutrition(
 	return snapshot;
 }
 
+export type AffectedMeals = {
+	/** Sorted, de-duplicated, capped at MAX_MEALS_RECOMPUTE_ON_CARGO_NUTRITION. */
+	mealIds: string[];
+	/** True when more Meals matched than the cap allows. */
+	truncated: boolean;
+};
+
 /**
- * After cargo nutrition is set/cleared as user_override, refresh meals that
- * reference that cargo (direct link, exact name, or nutrition identity key).
- * Bounded. Pantry dedup keys are not used here.
+ * Meals in the Galley that use this Cargo item: a direct link, or an unlinked
+ * Ingredient whose name is the same (case-insensitive) or shares the nutrition
+ * identity key (courgette/zucchini; never cooked vs raw).
+ *
+ * Reads the Galley's distinct unlinked Ingredient names (bounded by its
+ * vocabulary, not its row count), then fetches only the matching rows.
+ */
+export async function findMealsAffectedByCargoNutrition(
+	db: D1Database,
+	organizationId: string,
+	cargoId: string,
+	cargoName: string,
+): Promise<AffectedMeals> {
+	const d1 = drizzle(db, { schema });
+	const normalizedName = cargoName.trim().toLowerCase();
+	const nutritionKey = normalizeForNutritionIdentity(cargoName);
+
+	const [directRows, unlinkedNames] = await d1.batch([
+		d1
+			.select({ mealId: schema.mealIngredient.mealId })
+			.from(schema.mealIngredient)
+			.innerJoin(schema.meal, eq(schema.mealIngredient.mealId, schema.meal.id))
+			.where(
+				and(
+					eq(schema.meal.organizationId, organizationId),
+					eq(schema.mealIngredient.cargoId, cargoId),
+				),
+			),
+		d1
+			.selectDistinct({ name: schema.mealIngredient.ingredientName })
+			.from(schema.mealIngredient)
+			.innerJoin(schema.meal, eq(schema.mealIngredient.mealId, schema.meal.id))
+			.where(
+				and(
+					eq(schema.meal.organizationId, organizationId),
+					isNull(schema.mealIngredient.cargoId),
+				),
+			),
+	]);
+
+	const matchingNames = unlinkedNames
+		.map((r) => r.name)
+		.filter(
+			(name) =>
+				name.trim().toLowerCase() === normalizedName ||
+				(nutritionKey.length > 0 &&
+					normalizeForNutritionIdentity(name) === nutritionKey),
+		);
+
+	const nameRows =
+		matchingNames.length > 0
+			? await chunkedQuery(matchingNames, (chunk) =>
+					d1
+						.select({ mealId: schema.mealIngredient.mealId })
+						.from(schema.mealIngredient)
+						.innerJoin(
+							schema.meal,
+							eq(schema.mealIngredient.mealId, schema.meal.id),
+						)
+						.where(
+							and(
+								eq(schema.meal.organizationId, organizationId),
+								isNull(schema.mealIngredient.cargoId),
+								inArray(schema.mealIngredient.ingredientName, chunk),
+							),
+						),
+				)
+			: [];
+
+	const all = [
+		...new Set([
+			...directRows.map((r) => r.mealId),
+			...nameRows.map((r) => r.mealId),
+		]),
+	].sort();
+	return {
+		mealIds: all.slice(0, MAX_MEALS_RECOMPUTE_ON_CARGO_NUTRITION),
+		truncated: all.length > MAX_MEALS_RECOMPUTE_ON_CARGO_NUTRITION,
+	};
+}
+
+/**
+ * After Cargo nutrition changes, queue a recompute for every Meal that uses
+ * it (see findMealsAffectedByCargoNutrition). Returns the number of Meals
+ * queued. Pantry dedup keys are not used here.
  */
 export async function recomputeMealsAffectedByCargoNutrition(
 	env: Env,
@@ -564,66 +686,18 @@ export async function recomputeMealsAffectedByCargoNutrition(
 	const enabled = await isFeatureEnabled(env, "nutrition-engine", flagContext);
 	if (!enabled) return 0;
 
-	const d1 = drizzle(db, { schema });
-	const normalizedName = cargoName.trim().toLowerCase();
-	const nutritionKey = normalizeForNutritionIdentity(cargoName);
-
-	const [directRows, nameRows, unlinkedSample] = await d1.batch([
-		d1
-			.select({ mealId: schema.mealIngredient.mealId })
-			.from(schema.mealIngredient)
-			.innerJoin(schema.meal, eq(schema.mealIngredient.mealId, schema.meal.id))
-			.where(
-				and(
-					eq(schema.meal.organizationId, organizationId),
-					eq(schema.mealIngredient.cargoId, cargoId),
-				),
-			),
-		d1
-			.select({ mealId: schema.mealIngredient.mealId })
-			.from(schema.mealIngredient)
-			.innerJoin(schema.meal, eq(schema.mealIngredient.mealId, schema.meal.id))
-			.where(
-				and(
-					eq(schema.meal.organizationId, organizationId),
-					isNull(schema.mealIngredient.cargoId),
-					sql`lower(${schema.mealIngredient.ingredientName}) = ${normalizedName}`,
-				),
-			),
-		// Bounded sample for nutrition-identity matches (courgette/zucchini, not cooked vs raw).
-		d1
-			.select({
-				mealId: schema.mealIngredient.mealId,
-				ingredientName: schema.mealIngredient.ingredientName,
-			})
-			.from(schema.mealIngredient)
-			.innerJoin(schema.meal, eq(schema.mealIngredient.mealId, schema.meal.id))
-			.where(
-				and(
-					eq(schema.meal.organizationId, organizationId),
-					isNull(schema.mealIngredient.cargoId),
-				),
-			)
-			.limit(500),
-	]);
-
-	const identityMealIds =
-		nutritionKey.length > 0
-			? unlinkedSample
-					.filter(
-						(r) =>
-							normalizeForNutritionIdentity(r.ingredientName) === nutritionKey,
-					)
-					.map((r) => r.mealId)
-			: [];
-
-	const mealIds = [
-		...new Set([
-			...directRows.map((r) => r.mealId),
-			...nameRows.map((r) => r.mealId),
-			...identityMealIds,
-		]),
-	].slice(0, MAX_MEALS_RECOMPUTE_ON_CARGO_NUTRITION);
+	const { mealIds, truncated } = await findMealsAffectedByCargoNutrition(
+		db,
+		organizationId,
+		cargoId,
+		cargoName,
+	);
+	if (truncated) {
+		log.warn("[Nutrition] Cargo nutrition change hit the Meal recompute cap", {
+			cap: MAX_MEALS_RECOMPUTE_ON_CARGO_NUTRITION,
+			queued: mealIds.length,
+		});
+	}
 
 	const { scheduleMealNutritionRecompute } = await import(
 		"./recompute-outbox.server"
@@ -665,6 +739,83 @@ export async function recomputeMealsAffectedByCargoNutrition(
 			),
 	);
 	return results.filter((r) => r.mode !== "skipped").length;
+}
+
+/**
+ * Set (or clear with null) a hand-entered per-serving Meal nutrition override.
+ * Clearing queues a normal recompute from Ingredients. Returns the stored
+ * snapshot, or null after a clear. Throws "not_found" for another Galley's Meal.
+ */
+export async function setMealNutritionOverride(
+	env: Env,
+	db: D1Database,
+	mealId: string,
+	organizationId: string,
+	perServing: MealNutritionSnapshot["perServing"] | null,
+	flagContext: FlagshipEvaluationContext,
+): Promise<MealNutritionSnapshot | null> {
+	const d1 = drizzle(db, { schema });
+	const where = and(
+		eq(schema.meal.id, mealId),
+		eq(schema.meal.organizationId, organizationId),
+	);
+	if (perServing) {
+		const snapshot: MealNutritionSnapshot = {
+			perServing,
+			coverage: 1,
+			attributions: [],
+			computedAt: new Date().toISOString(),
+			recipeMassG: null,
+			source: "user_override",
+		};
+		const rows = await d1
+			.update(schema.meal)
+			.set({
+				nutrition: snapshot,
+				nutritionComputedRevision: sql`${schema.meal.nutritionRevision}`,
+				nutritionStatus: "current",
+				nutritionUpdatedAt: new Date(),
+			})
+			.where(where)
+			.returning({ id: schema.meal.id });
+		if (rows.length === 0) throw new Error("not_found");
+		return snapshot;
+	}
+	const rows = await d1
+		.update(schema.meal)
+		.set({ nutrition: null, nutritionUpdatedAt: new Date() })
+		.where(
+			and(
+				where,
+				sql`json_extract(${schema.meal.nutrition}, '$.source') = 'user_override'`,
+			),
+		)
+		.returning({ id: schema.meal.id });
+	if (rows.length > 0) {
+		const { scheduleMealNutritionRecompute } = await import(
+			"./recompute-outbox.server"
+		);
+		await scheduleMealNutritionRecompute(
+			env,
+			db,
+			mealId,
+			organizationId,
+			flagContext,
+			{
+				trigger: "meal_write",
+				origin: {
+					surface: String(flagContext.clientPlatform ?? "system"),
+					userId:
+						typeof flagContext.userId === "string" ? flagContext.userId : null,
+					clientVersion: null,
+					country: null,
+					environment: null,
+					plan: null,
+				},
+			},
+		);
+	}
+	return null;
 }
 
 /** Up to 50 goal versions, newest effectiveFrom first. Same read as the active-goal pick. */

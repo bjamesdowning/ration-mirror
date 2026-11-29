@@ -1,11 +1,11 @@
 import { z } from "zod";
+import { isCalendarDate } from "~/lib/nutrition/fuel-date";
 import {
 	INTAKE_LOGGED_UNITS,
 	INTAKE_SERVINGS_MAX,
 	INTAKE_SERVINGS_MIN,
 	type IntakeLoggedUnit,
 } from "~/lib/nutrition/intake-amount";
-import { isCalendarDate } from "~/lib/nutrition/fuel-date";
 import { FuelTimeZoneSchema } from "./fuel";
 import { INJECTION_PATTERNS } from "./meal";
 

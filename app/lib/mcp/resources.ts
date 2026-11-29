@@ -15,6 +15,7 @@ import { getInventoryImportSchema } from "../inventory-import.server";
 import { SUPPORTED_UNITS } from "../units";
 import { MCP_SERVER_VERSION } from "../version";
 import { formatMcpConnectPlainText } from "./connect-copy";
+import { MCP_GUIDE_MARKDOWN, MCP_GUIDE_URI } from "./guide";
 import { MCP_SCOPES } from "./scopes";
 
 interface ResourceBody {
@@ -156,7 +157,8 @@ export function registerResourcesAndPrompts(server: McpServer): void {
 					"Quick Eat (personal snack) is on MCP/Copilot via quick_eat_cargo. Missing pantry lines are created then eaten.",
 					"Vector embeddings are backfilled async and do not block tool returns; prefer list_inventory / get_cargo_item until search catches up.",
 					"Use cursor pagination for list_inventory and list_meals; preview_inventory_import is summary-first (sample rows + rowsOmitted).",
-					"Protocol JSON-RPC -32602 means invalid tool arguments; domain/auth/confirm failures use the { ok:false, error } envelope.",
+					"Invalid tool arguments come back as an { ok:false, error:{ code:'invalid_input', details:{ field } } } tool result. JSON-RPC errors are only for protocol problems.",
+					"Read ration://guide for the words Ration uses, stable ids, retries and errors.",
 				],
 			}),
 		],
@@ -173,11 +175,15 @@ export function registerResourcesAndPrompts(server: McpServer): void {
 						`After connecting, call \`get_context\` first to confirm active scopes.\n` +
 						`OAuth access tokens last **1 hour**; clients must refresh via \`offline_access\` (or reconnect after revoke/consent loss).\n` +
 						`For receipts, follow the \`parse_receipt\` prompt.\n` +
-						`Protocol JSON-RPC \`-32602\` means invalid tool arguments; domain/auth/confirm failures use the \`{ ok:false, error }\` envelope.\n`,
+						`Invalid arguments and domain/auth/confirm failures come back as an \`{ ok:false, error }\` tool result; see \`${MCP_GUIDE_URI}\`.\n`,
 				),
 			],
 		}),
 	);
+
+	sv.resource("ration_guide", MCP_GUIDE_URI, async () => ({
+		contents: [markdownResource(MCP_GUIDE_URI, MCP_GUIDE_MARKDOWN)],
+	}));
 
 	// ── Prompts ─────────────────────────────────────────────────────────
 	if (typeof sv.prompt === "function") {

@@ -28,4 +28,4 @@ export const UuidSchema = z
 
 /** Common units live on the field so clients that hide ration://units can still send them. */
 export const UNIT_FIELD_DESCRIPTION =
-	"Unit. Common values: g, kg, ml, l, unit. Aliases such as grams, litres, and cups are normalized server-side. ration://units lists the rest and is optional.";
+	"Unit: g, kg, ml, l, unit, or an alias such as grams or cups (see ration://units).";

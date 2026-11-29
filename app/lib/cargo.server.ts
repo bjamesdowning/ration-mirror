@@ -94,6 +94,7 @@ import type { FlagshipEvaluationContext } from "./feature-flags/context.server";
 import { buildSystemFlagContext } from "./feature-flags/context.server";
 import { isFeatureEnabled } from "./feature-flags/flags.server";
 import { normalizeCargoQuantity } from "./format-quantity";
+import type { CargoNutritionOutcome } from "./nutrition/cargo-nutrition.server";
 import {
 	NUTRITION_MEAL_RECOMPUTE_CONCURRENCY,
 	NUTRITION_RESOLVE_CONCURRENCY,
@@ -101,6 +102,7 @@ import {
 import { mapWithConcurrency } from "./nutrition/map-concurrency";
 import {
 	cargoPackageSizeChanged,
+	resolveOverrideEditBasis,
 	scaleCargoNutritionToPackage,
 } from "./nutrition/package-scale";
 import {
@@ -615,6 +617,8 @@ export interface IngestItemResult {
 	mergedInto?: { id: string; name: string };
 	mergeCandidate?: MergeCandidate;
 	error?: string;
+	/** Why auto-resolved nutrition was or wasn't attached (created rows only). */
+	nutritionOutcome?: CargoNutritionOutcome;
 }
 
 export interface IngestCargoOptions {
@@ -924,6 +928,7 @@ export async function ingestCargoItems(
 		.map((r, i) => (r?.action === "create" ? i : -1))
 		.filter((i) => i >= 0);
 	const nutritionByIndex = new Map<number, NutritionSnapshot | null>();
+	const nutritionOutcomeByIndex = new Map<number, CargoNutritionOutcome>();
 	const mergeNutritionByTargetId = new Map<string, NutritionSnapshot | null>();
 
 	const mergeBackfillIndexes: number[] = [];
@@ -971,8 +976,11 @@ export async function ingestCargoItems(
 						quantity: it.quantity,
 						unit: it.unit,
 						allowAiEstimate: options?.allowAiNutritionEstimate === true,
+						// Scan review (a person checks the numbers) keeps medium matches.
+						acceptMediumMatch: options?.allowAiNutritionEstimate === true,
 						organizationId,
 						userId: options?.userId ?? undefined,
+						onOutcome: (outcome) => nutritionOutcomeByIndex.set(i, outcome),
 					},
 				);
 				nutritionByIndex.set(i, snapshot);
@@ -1106,7 +1114,12 @@ export async function ingestCargoItems(
 			name: it.name,
 			domain: it.domain ?? "food",
 		});
-		results.push({ status: "created", item: newRow });
+		const nutritionOutcome = nutritionOutcomeByIndex.get(i);
+		results.push({
+			status: "created",
+			item: newRow,
+			...(nutritionOutcome ? { nutritionOutcome } : {}),
+		});
 		pendingTagSets.push({
 			resultIndex: results.length - 1,
 			cargoId: newId,
@@ -1459,7 +1472,9 @@ export async function updateItem(
 		nextNutrition =
 			raw.source === "user_override"
 				? scaleCargoNutritionToPackage(
-						{ ...raw, per100g: raw.per100g },
+						// Older web/iOS editors post the edit as perServing only;
+						// read it against the stored per100g so it can't corrupt it.
+						resolveOverrideEditBasis(raw, existing.nutrition ?? null),
 						nextQuantity,
 						nextUnit,
 						nextName,

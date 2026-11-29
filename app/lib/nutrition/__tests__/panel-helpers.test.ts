@@ -127,17 +127,68 @@ describe("isMealNutritionSnapshot", () => {
 });
 
 describe("applyUserOverrideToSnapshot", () => {
-	it("sets user_override and verified", () => {
+	it("edits the displayed per-100 g block and keeps per100g (never package totals)", () => {
 		const next = applyUserOverrideToSnapshot(cargoSnap, {
 			energyKcal: 120,
 			proteinG: 1,
 		});
 		expect(next.source).toBe("user_override");
 		expect(next.verified).toBe(true);
-		expect(next.perServing?.energyKcal).toBe(120);
-		expect(next.perServing?.proteinG).toBe(1);
-		expect(next.perServing?.fatG).toBe(0.3);
+		// Typed values are per 100 g (that is what the panel shows).
+		expect(next.per100g?.energyKcal).toBe(120);
+		expect(next.per100g?.proteinG).toBe(1);
+		// Untouched fields keep the stored density, not the household portion.
+		expect(next.per100g?.fatG).toBe(0.2);
+		expect(next.per100g?.carbG).toBe(14);
 		expect(next.fdcId).toBe(9003);
+		// The stored portion's macros disagree on its gram weight, so it is dropped.
+		expect(next.perServing).toBeNull();
+	});
+
+	it("keeps a consistent household portion's grams and rescales it", () => {
+		const milk: NutritionSnapshot = {
+			source: "usda",
+			confidence: 0.95,
+			verified: false,
+			per100g: {
+				energyKcal: 60,
+				proteinG: 3.2,
+				fatG: 3.3,
+				carbG: 4.7,
+				fiberG: null,
+				sugarG: null,
+				satFatG: null,
+				sodiumMg: null,
+				saltG: null,
+			},
+			// One 229 g cup.
+			perServing: {
+				energyKcal: 137.4,
+				proteinG: 7.328,
+				fatG: 7.557,
+				carbG: 10.763,
+				fiberG: null,
+				sugarG: null,
+				satFatG: null,
+				sodiumMg: null,
+				saltG: null,
+			},
+			fdcId: 1,
+			description: "Milk, whole",
+		};
+		const next = applyUserOverrideToSnapshot(milk, { energyKcal: 64 });
+		expect(next.per100g?.energyKcal).toBe(64);
+		expect(next.per100g?.proteinG).toBe(3.2);
+		expect(next.perServing?.energyKcal).toBeCloseTo(146.56, 1);
+	});
+
+	it("without per100g edits the shown per-serving block", () => {
+		const next = applyUserOverrideToSnapshot(
+			{ ...cargoSnap, per100g: null },
+			{ energyKcal: 120 },
+		);
 		expect(next.per100g).toBeNull();
+		expect(next.perServing?.energyKcal).toBe(120);
+		expect(next.perServing?.fatG).toBe(0.3);
 	});
 });

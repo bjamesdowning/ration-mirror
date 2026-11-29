@@ -1,4 +1,5 @@
-import { emptyNutrients } from "./scale-nutrients";
+import { agreedGramsPerCountUnit } from "./override-scale";
+import { emptyNutrients, scaleNutrientsPer100g } from "./scale-nutrients";
 import type {
 	MealNutritionSnapshot,
 	NutrientValues,
@@ -98,26 +99,52 @@ export type MacroPatch = Partial<
 
 /**
  * Apply editable macro fields; always marks provenance as user_override + verified.
+ *
+ * Edits apply to the block the panel shows. When the item has `per100g`
+ * (shown as "Per 100 g"), the typed values are per-100 g values: `per100g` is
+ * kept and updated, and a household/per-unit `perServing` keeps its gram
+ * weight. Without `per100g` the panel shows `perServing`, so the edit stays a
+ * per-serving/package edit and the server derives density on save.
  */
 export function applyUserOverrideToSnapshot(
 	prev: NutritionSnapshot | null,
 	patch: MacroPatch,
 ): NutritionSnapshot {
-	const base = prev?.perServing ?? prev?.per100g ?? emptyNutrients();
-	const nextValues: NutrientValues = {
+	const patchBlock = (base: NutrientValues): NutrientValues => ({
 		...base,
 		energyKcal: patch.energyKcal ?? base.energyKcal,
 		proteinG: patch.proteinG ?? base.proteinG,
 		fatG: patch.fatG ?? base.fatG,
 		carbG: patch.carbG ?? base.carbG,
-	};
+	});
+
+	if (prev?.per100g) {
+		const per100g = patchBlock(prev.per100g);
+		const portionGrams = prev.perServing
+			? agreedGramsPerCountUnit(prev.per100g, prev.perServing)
+			: null;
+		return {
+			source: "user_override",
+			confidence: 1,
+			verified: true,
+			per100g,
+			perServing:
+				portionGrams != null && portionGrams > 0
+					? scaleNutrientsPer100g(per100g, portionGrams)
+					: null,
+			fdcId: prev.fdcId ?? null,
+			description: prev.description ?? null,
+		};
+	}
+
+	const base = prev?.perServing ?? emptyNutrients();
 	return {
 		source: "user_override",
 		confidence: 1,
 		verified: true,
-		// Clear prior density so package totals re-derive per100g on save/scale.
+		// No density yet: package totals re-derive per100g on save/scale.
 		per100g: null,
-		perServing: nextValues,
+		perServing: patchBlock(base),
 		fdcId: prev?.fdcId ?? null,
 		description: prev?.description ?? null,
 	};

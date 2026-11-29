@@ -934,7 +934,7 @@ flowchart LR
 | `INGREDIENT_MATCH` | 0.78 | Universal threshold for supply sync, meal match, and AI generation verification. Balanced for breadth. |
 | `CARGO_MERGE` | 0.78 | Dedup on ingest — same threshold for consistency with matching. |
 | `CARGO_DEDUCTION` | 0.78 | Aligned with `INGREDIENT_MATCH` so cook deduction matches preparedness checks. |
-| MCP search | 0.60 | Recall for `search_ingredients`. Each hit includes `cookMatch` when the score is at least 0.78. `adjust_cargo_item` and `quick_eat_cargo` do not apply a name below 0.78, and apply one at or above it only when the names agree lexically (`stockNamesAgree` in `app/lib/mcp/name-match.ts`). Exact names are folded for case, accents and spacing first. |
+| MCP search | 0.60 | Recall for `search_ingredients`. Each hit includes `cookMatch` when the score is at least 0.78. `adjust_cargo_item` and `quick_eat_cargo` first resolve a name against the pantry itself (exact after folding case, accents and spacing; then singular/plural; then the pantry key), before any vector search. A semantic hit applies only at or above 0.78, only when the names agree lexically (`stockNamesAgree` in `app/lib/mcp/name-match.ts`), and only when no other agreeing hit is within 0.03 (`STOCK_NAME_SCORE_GAP`; live scores bunch, e.g. Eggs 0.989 vs Honey 0.950). |
 
 ---
 
@@ -1793,9 +1793,9 @@ A separate Cloudflare Worker (`ration-mcp`) exposes the Ration pantry to AI agen
 | `preview_inventory_remove` | Write | `mcp:inventory:write` | Dry-run bulk Cargo deletes (2+); returns `previewToken` | mcp_write (15/min) |
 | `apply_inventory_remove` | Write | `mcp:inventory:write` | Applies a confirmed remove preview; idempotent. MCP: `destructiveHint` + `idempotentHint`. Copilot: chat confirmation by default; host Approve/Deny card when `copilot-confirm-scope` is on | mcp_write (15/min) |
 | `import_inventory_csv` | Write | `mcp:inventory:write` | Parse a CSV string and apply directly | mcp_write (15/min) |
-| `add_cargo_item` | Write | `mcp:inventory:write` | Add a single pantry item, qty > 0 (skips embedding, no credit cost). Prefer import for bulk. | mcp_write (15/min) |
+| `add_cargo_item` | Write | `mcp:inventory:write` | Add a single pantry item, qty > 0 (skips embedding, no credit cost). Implausible nutrition is saved but flagged in `nutritionWarnings`. Prefer import for bulk. | mcp_write (15/min) |
 | `update_cargo_item` | Write | `mcp:inventory:write` | Set absolute fields; quantity may be 0 (restock reminder; item kept) | mcp_write (15/min) |
-| `adjust_cargo_item` | Write | `mcp:inventory:write` | Relative `delta` (e.g. -2); floors at 0; keeps the row. Exact name (case, accents and spacing ignored), a single line with the same food name, or a semantic match at ≥ 0.78 whose name agrees. Anything else returns candidates and does not change quantity. Pantry used/wasted only — personal eating uses `quick_eat_cargo` | mcp_write (15/min) |
+| `adjust_cargo_item` | Write | `mcp:inventory:write` | Relative `delta` (e.g. -2); floors at 0; keeps the row. Exact name (case, accents and spacing ignored), the same words singular or plural, a single line with the same food name, or a semantic match at ≥ 0.78 whose name agrees and leads other agreeing matches by 0.03. Anything else returns candidates (highest score first) with a `reason` and does not change quantity. Pantry used/wasted only — personal eating uses `quick_eat_cargo` | mcp_write (15/min) |
 | `remove_cargo_item` | Write | `mcp:inventory:write` | Permanently delete a pantry line (requires `confirm: true`; Copilot host Approve binds confirm) | mcp_write (15/min) |
 | `create_meal` | Write | `mcp:galley:write` | Create a new Galley recipe (structured data) | mcp_write (15/min) |
 | `update_meal` | Write | `mcp:galley:write` | Update any aspect of a Galley recipe | mcp_write (15/min) |
@@ -1820,7 +1820,7 @@ A separate Cloudflare Worker (`ration-mcp`) exposes the Ration pantry to AI agen
 | `manage_supply_staples` | Write | `mcp:supply:write` | List, upsert, or delete kitchen staples. Flag-gated. | mcp_write (15/min) |
 | `save_receipt_as_supply_list` | Write | `mcp:supply:write` | Save reviewed receipt lines as a Saved list (no second AI credit). Flag-gated. | mcp_write (15/min) |
 | `update_user_preferences` | Write | `mcp:preferences:write` | Patch allergens, expiration alert days, theme | mcp_write (15/min) |
-| `quick_eat_cargo` | Write | `mcp:inventory:write` + `mcp:manifest:write` + `mcp:nutrition:write` | Personal eat. Exact name (case, accents and spacing ignored), or a semantic match at ≥ 0.78 whose name agrees. Anything else returns candidates and does not eat or create. Otherwise creates a missing line. Flag off: Manifest snack and optional private intake. Flag on (`plan-fuel-actions`): deduct once and log Fuel, no provision and no snack | mcp_write (15/min) |
+| `quick_eat_cargo` | Write | `mcp:inventory:write` + `mcp:manifest:write` + `mcp:nutrition:write` | Personal eat. Exact name (case, accents and spacing ignored), the same words singular or plural, or a semantic match at ≥ 0.78 whose name agrees and leads other agreeing matches by 0.03. Anything else returns candidates (highest score first) with a `reason` and does not eat or create. Otherwise creates a missing line. Flag off: Manifest snack and optional private intake. Flag on (`plan-fuel-actions`): deduct once and log Fuel, no provision and no snack | mcp_write (15/min) |
 
 **Rate limits:** Read tools use `mcp_list` (30/min) or `mcp_search` (20/min). Write tools use `mcp_write` (15/min), except `sync_supply_from_selected_meals` which uses `mcp_supply_sync` (8/min) because it is heavier (D1 + Vectorize). A separate `mcp_write_per_key` (15/min per API key or OAuth client) caps **all mutation categories** including `mcp_supply_sync` from any single compromised credential. Writes do not consume **AI credits**. Hub Supply → Update list uses `grocery_mutation` (60/min per user); MCP sync is org-scoped and separate. Bulk recipe import remains `POST /api/v1/galley/import` (galley scope).
 
@@ -2489,7 +2489,7 @@ Copilot exposes **shared MCP tools** through the shared tool runtime (including 
 | `get_billing_summary` | Shared MCP | Live tier, credits, renewal, store/management URLs |
 | `get_expired_items` | Shared MCP | All expired pantry lines (before today UTC); no lookback wall by default. `meta.expiredTotal` is the all-time count. |
 | `get_nutrition_summary` | Shared MCP | Personal UTC-day totals plus additive `vsGoal` remaining/overage (defaults to today) |
-| `quick_eat_cargo` | Shared MCP | Personal eat — exact name (case, accents and spacing ignored) or a semantic match at ≥ 0.78 whose name agrees; anything else asks. Flag off creates cargo, a Manifest snack, and optional intake. Flag on logs Fuel and does not insert a snack |
+| `quick_eat_cargo` | Shared MCP | Personal eat — exact name (case, accents and spacing ignored), the same words singular or plural, or a semantic match at ≥ 0.78 whose name agrees and leads other agreeing matches by 0.03; anything else asks. Flag off creates cargo, a Manifest snack, and optional intake. Flag on logs Fuel and does not insert a snack |
 
 **Expiry semantics:** expired = `expiresAt` calendar date before today (UTC). `get_expiring_items` is the future window only (today onward). Per-item `status` (`expired`/`today`/`soon`) is display nuance, never a filter.
 

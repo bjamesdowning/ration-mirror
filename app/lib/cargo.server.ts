@@ -111,6 +111,11 @@ import {
 } from "./nutrition/persist.server";
 import type { NutritionSnapshot } from "./nutrition/types";
 import { bumpReadinessCacheVersions } from "./readiness-cache.server";
+import {
+	convertDockQuantitySameFamily,
+	type DockMatchedBy,
+	refuseDockFuzzyMerge,
+} from "./supply-dock-match";
 import { dedupeTagSlugs, type TagRecord, uniqueTagSlugs } from "./tags";
 import { getTagsForCargoIds, resolveTagIds, setCargoTags } from "./tags.server";
 
@@ -601,6 +606,11 @@ export interface IngestItem {
 	tags: string[];
 	expiresAt?: Date | null;
 	mergeTargetId?: string;
+	/**
+	 * Supply dock only: the Cargo line this Supply Item was planned from.
+	 * With `dockMatching`, it is tried before any name match.
+	 */
+	sourceCargoId?: string | null;
 	/** Optional user nutrition override; when absent, resolve via nutrition-engine if enabled. */
 	nutrition?: NutritionSnapshot | null;
 }
@@ -615,6 +625,8 @@ export interface IngestItemResult {
 		| "error";
 	item?: typeof cargo.$inferSelect;
 	mergedInto?: { id: string; name: string };
+	/** Supply dock only: which rule picked the merge target. */
+	matchedBy?: DockMatchedBy;
 	mergeCandidate?: MergeCandidate;
 	error?: string;
 	/** Why auto-resolved nutrition was or wasn't attached (created rows only). */
@@ -643,6 +655,13 @@ export interface IngestCargoOptions {
 	 * Only set from AI ingest confirm paths (receipt scan batch).
 	 */
 	allowAiNutritionEstimate?: boolean;
+	/**
+	 * Supply dock rules (#9, `supply-dock-match.ts`): merge on the linked
+	 * Cargo line (`sourceCargoId`), then the exact normalised name. A vector
+	 * hit merges only when the names agree and the units are in the same
+	 * family; otherwise a new Cargo line is created.
+	 */
+	dockMatching?: boolean;
 }
 
 /** Prefer request context so platform/version Flagship rules match resolve. */
@@ -688,7 +707,12 @@ export async function ingestCargoItems(
 	}
 
 	type Resolved =
-		| { action: "merge"; targetId: string; convertedQty: number }
+		| {
+				action: "merge";
+				targetId: string;
+				convertedQty: number;
+				matchedBy?: DockMatchedBy;
+		  }
 		| { action: "merge_candidate"; candidate: MergeCandidate }
 		| { action: "invalid_merge_target" }
 		| { action: "create" };
@@ -704,6 +728,35 @@ export async function ingestCargoItems(
 		}
 		const unit = it.unit as SupportedUnit;
 		const key = `${normalizeForCargoKey(it.name)}__${it.domain}`;
+
+		if (options?.dockMatching && it.sourceCargoId && !it.mergeTargetId) {
+			const linked = cargoById.get(it.sourceCargoId);
+			const converted =
+				linked &&
+				linked.domain === it.domain &&
+				isCompatibleUnit(linked.unit, it.unit, it.name)
+					? convertForMerge(
+							it.quantity,
+							unit,
+							linked.unit as SupportedUnit,
+							it.name,
+						)
+					: null;
+			if (linked && converted !== null) {
+				resolved[i] = {
+					action: "merge",
+					targetId: linked.id,
+					convertedQty: converted,
+					matchedBy: "linked_item",
+				};
+				const cur = quantityByCargoId.get(linked.id) ?? linked.quantity;
+				quantityByCargoId.set(
+					linked.id,
+					normalizeCargoQuantity(cur + converted, linked.unit as SupportedUnit),
+				);
+				continue;
+			}
+		}
 
 		if (it.mergeTargetId) {
 			const target = cargoById.get(it.mergeTargetId);
@@ -757,6 +810,7 @@ export async function ingestCargoItems(
 					action: "merge",
 					targetId: exact.id,
 					convertedQty: converted,
+					matchedBy: "exact_name",
 				};
 				const cur = quantityByCargoId.get(exact.id) ?? exact.quantity;
 				quantityByCargoId.set(
@@ -816,17 +870,25 @@ export async function ingestCargoItems(
 			let handled = false;
 			if (best && !vectorHitDisagreesOnCut(it.name, best.itemName)) {
 				const target = cargoById.get(best.itemId);
+				const dockRefusal =
+					options?.dockMatching && target
+						? refuseDockFuzzyMerge(it, target)
+						: null;
 				if (
 					target &&
+					!dockRefusal &&
 					target.domain === it.domain &&
 					isCompatibleUnit(target.unit, it.unit, it.name)
 				) {
-					const converted = convertForMerge(
-						it.quantity,
-						it.unit as SupportedUnit,
-						target.unit as SupportedUnit,
-						it.name,
-					);
+					// Dock: same unit family only, never mass↔volume through density.
+					const converted = options?.dockMatching
+						? convertDockQuantitySameFamily(it.quantity, it.unit, target.unit)
+						: convertForMerge(
+								it.quantity,
+								it.unit as SupportedUnit,
+								target.unit as SupportedUnit,
+								it.name,
+							);
 					if (converted !== null) {
 						if (options?.returnMergeCandidateOnFuzzy) {
 							resolved[idx] = {
@@ -845,6 +907,7 @@ export async function ingestCargoItems(
 								action: "merge",
 								targetId: target.id,
 								convertedQty: converted,
+								matchedBy: "similar_name",
 							};
 							const cur = quantityByCargoId.get(target.id) ?? target.quantity;
 							quantityByCargoId.set(
@@ -1064,6 +1127,9 @@ export async function ingestCargoItems(
 					nutrition: mergeNutrition ?? target.nutrition ?? null,
 				} as typeof cargo.$inferSelect,
 				mergedInto: { id: target.id, name: target.name },
+				...(options?.dockMatching && r.matchedBy
+					? { matchedBy: r.matchedBy }
+					: {}),
 			});
 			continue;
 		}
@@ -2238,9 +2304,55 @@ export async function deduplicateCargo(db: D1Database, organizationId: string) {
 	return { mergedGroups, deletedItems };
 }
 
+/** Where one docked Supply Item went in Cargo (#9). */
+export interface DockedCargoItem {
+	name: string;
+	quantity: number;
+	unit: string;
+	status: "merged" | "created";
+	/** Present when the item was added to an existing Cargo line. */
+	mergedInto?: { id: string; name: string };
+	/** Which dock rule picked `mergedInto`. */
+	matchedBy?: DockMatchedBy;
+	/** Present when the item became a new Cargo line. */
+	created?: { id: string; name: string };
+}
+
+/** Per-item dock summary from ingest results, in Supply Item order. */
+export function summarizeDockedItems(
+	items: ReadonlyArray<{ name: string; quantity: number; unit: string }>,
+	ingestResults: ReadonlyArray<IngestItemResult>,
+): DockedCargoItem[] {
+	const out: DockedCargoItem[] = [];
+	items.forEach((it, index) => {
+		const r = ingestResults[index];
+		if (r?.status === "merged" && r.mergedInto) {
+			out.push({
+				name: it.name,
+				quantity: it.quantity,
+				unit: it.unit,
+				status: "merged",
+				mergedInto: { id: r.mergedInto.id, name: r.mergedInto.name },
+				...(r.matchedBy ? { matchedBy: r.matchedBy } : {}),
+			});
+		} else if (r?.status === "created" && r.item) {
+			out.push({
+				name: it.name,
+				quantity: it.quantity,
+				unit: it.unit,
+				status: "created",
+				created: { id: r.item.id, name: r.item.name },
+			});
+		}
+	});
+	return out;
+}
+
 /**
  * Docks purchased supply items into the cargo.
- * Uses ingestCargoItems for vector-assisted deduplication.
+ * Uses ingestCargoItems with the dock rules (#9, `supply-dock-match.ts`):
+ * linked Cargo line, then exact name, then an agreeing same-unit-family
+ * vector hit; anything else is a new Cargo line.
  * Logs to ledger for each docked item and emits supply_docked Flight Recorder events.
  */
 export async function dockSupplyItems(
@@ -2254,7 +2366,11 @@ export async function dockSupplyItems(
 	},
 ) {
 	const d1 = drizzle(env.DB);
-	const results = { updated: 0, created: 0 };
+	const results: {
+		updated: number;
+		created: number;
+		items: DockedCargoItem[];
+	} = { updated: 0, created: 0, items: [] };
 
 	if (items.length === 0) return results;
 
@@ -2264,6 +2380,7 @@ export async function dockSupplyItems(
 		unit: toSupportedUnit(it.unit) as SupportedUnit,
 		domain: it.domain as (typeof ITEM_DOMAINS)[number],
 		tags: [],
+		sourceCargoId: it.sourceCargoId,
 	}));
 
 	const ingestResults = await ingestCargoItems(
@@ -2274,6 +2391,7 @@ export async function dockSupplyItems(
 			strictMergeTarget: false,
 			userId: options?.userId,
 			flagContext: options?.flagContext,
+			dockMatching: true,
 		},
 	);
 
@@ -2319,6 +2437,7 @@ export async function dockSupplyItems(
 		if (r.status === "merged") results.updated += 1;
 		else if (r.status === "created") results.created += 1;
 	}
+	results.items = summarizeDockedItems(items, ingestResults);
 
 	// Ledger single-row inserts ~4 binds; kitchen_event multi-row inserts are dense.
 	// Budget across the whole batch to stay under D1's 100-param ceiling.

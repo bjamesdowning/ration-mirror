@@ -268,6 +268,9 @@ export function mealNutritionWarnings(
 		? nutrition.perServing
 		: null;
 	const current = (input.nutritionStatus ?? "current") === "current";
+	// A hand-set Meal override (update_meal nutritionOverride) has no
+	// Ingredient attributions, so ingredient and coverage checks do not apply.
+	const override = nutrition.source === "user_override";
 	const warnings: NutritionWarning[] = [];
 
 	const ingredients = input.ingredients
@@ -278,9 +281,10 @@ export function mealNutritionWarnings(
 	const attributions = Array.isArray(nutrition.attributions)
 		? nutrition.attributions
 		: null;
-	const lines = current
-		? classifyIngredientLines(ingredients, attributions)
-		: null;
+	const lines =
+		current && !override
+			? classifyIngredientLines(ingredients, attributions)
+			: null;
 
 	const rawCoverage = finite(nutrition.coverage);
 	const adjusted =
@@ -288,7 +292,12 @@ export function mealNutritionWarnings(
 			? coverageWithoutNegligible(rawCoverage, attributions ?? [], lines)
 			: null;
 	const coverage = adjusted ?? rawCoverage;
-	if (current && coverage != null && coverage < LOW_COVERAGE_THRESHOLD) {
+	if (
+		current &&
+		!override &&
+		coverage != null &&
+		coverage < LOW_COVERAGE_THRESHOLD
+	) {
 		const note =
 			adjusted != null ? " (not counting water, salt, spices and herbs)" : "";
 		warnings.push({
@@ -642,9 +651,67 @@ export function cargoNutritionMatchQuality(
 	}
 }
 
-/** Cargo nutrition as returned to agents: the stored snapshot plus matchQuality. */
+/**
+ * What a Cargo item's `perServing` block covers (1.11.49 live-check gap 6).
+ * - household_portion: a USDA household serving, e.g. 30 g (USDA match).
+ * - one_unit: one counted unit, from gramsPerUnit typed with per-100 g values.
+ * - package_total: the whole item as entered, when no per-100 g values exist.
+ * `per100g` is always the authoritative density; `grams` is the serving mass
+ * when it is known.
+ */
+export type CargoServingBasis = {
+	basis: "household_portion" | "one_unit" | "package_total";
+	grams: number | null;
+	description: string | null;
+};
+
+const SERVING_RATIO_KEYS = ["energyKcal", "proteinG", "fatG", "carbG"] as const;
+
+function servingGramsFromRatio(
+	per100g: Record<string, unknown>,
+	perServing: Record<string, unknown>,
+): number | null {
+	for (const key of SERVING_RATIO_KEYS) {
+		const base = finite(per100g[key]);
+		const serving = finite(perServing[key]);
+		if (base != null && base > 0 && serving != null) {
+			return Math.round((serving / base) * 100 * 10) / 10;
+		}
+	}
+	return null;
+}
+
+export function cargoServingBasis(
+	nutrition: unknown,
+): CargoServingBasis | null {
+	if (!isRecord(nutrition) || !isRecord(nutrition.perServing)) return null;
+	const per100g = isRecord(nutrition.per100g) ? nutrition.per100g : null;
+	const mass = isRecord(nutrition.mass) ? nutrition.mass : null;
+	const grams =
+		finite(mass?.grams) ??
+		(per100g ? servingGramsFromRatio(per100g, nutrition.perServing) : null);
+	const description =
+		typeof mass?.portionDescription === "string"
+			? mass.portionDescription
+			: null;
+	if (nutrition.source === "usda") {
+		return { basis: "household_portion", grams, description };
+	}
+	if (per100g) return { basis: "one_unit", grams, description: null };
+	return { basis: "package_total", grams: null, description: null };
+}
+
+/**
+ * Cargo nutrition as returned to agents: the stored snapshot plus matchQuality
+ * and, when perServing is set, `serving` saying what perServing covers.
+ */
 export function agentCargoNutrition(nutrition: unknown): unknown {
 	if (!isRecord(nutrition)) return nutrition;
 	const matchQuality = cargoNutritionMatchQuality(nutrition);
-	return matchQuality ? { ...nutrition, matchQuality } : nutrition;
+	const serving = cargoServingBasis(nutrition);
+	return {
+		...nutrition,
+		...(matchQuality ? { matchQuality } : {}),
+		...(serving ? { serving } : {}),
+	};
 }

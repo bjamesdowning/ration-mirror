@@ -267,7 +267,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_context",
 			description:
-				"Return how the caller signed in (authMethod, plus keyName for an API key with a readable name; OAuth sign-ins usually have no keyName, so do not rely on it), scopes, capabilities, onboarding, a slim kitchen tier/credits snapshot, temporal (today and expiry semantics), the MCP version, and suggested next actions. It returns no kitchen, user, or key ids. For full pantry/manifest/supply status prefer get_kitchen_summary.",
+				"Return how the caller signed in (authMethod, plus keyName for an API key with a readable name; OAuth sign-ins usually have no keyName, so do not rely on it), scopes, capabilities, onboarding, a slim kitchen tier/credits snapshot, temporal (today and expiry semantics), the MCP version, versions.toolsList (a fingerprint of the tool list; if it differs from the one you saw with your cached tools/list, list tools again), and suggested next actions. It returns no kitchen, user, or key ids. For full pantry/manifest/supply status prefer get_kitchen_summary.",
 			inputSchema: z.object({}),
 			scopes: ["mcp:read"],
 			rateLimitCategory: "mcp_list",
@@ -344,7 +344,10 @@ export function createReadToolDefs(env: McpToolsEnv) {
 						new Date(),
 						await getOrganizationMetadata(env.DB, ctx.organizationId),
 					),
-					versions: { mcp: MCP_SERVER_VERSION },
+					versions: {
+						mcp: MCP_SERVER_VERSION,
+						toolsList: await currentToolsListFingerprint(env),
+					},
 					note: "For detailed pantry/manifest/supply status call get_kitchen_summary.",
 					...(nutritionNotes.length > 0 ? { nutritionNotes } : {}),
 				});
@@ -592,7 +595,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_cargo_item",
 			description:
-				"Fetch one pantry item by id (name, quantity, unit, domain, tags, expiresAt, and nutrition when present). Useful before update_cargo_item. nutritionWarnings (only when present) flags numbers that look wrong; confirm them with the person before relying on them.",
+				"Fetch one pantry item by id (name, quantity, unit, domain, tags, expiresAt, and nutrition when present). Useful before update_cargo_item. nutrition.per100g is the authoritative per-100 g (or 100 ml) value. nutrition.perServing, when set, covers what nutrition.serving.basis says: household_portion (a USDA household serving of serving.grams, e.g. 30 g), one_unit (one counted unit, from gramsPerUnit) or package_total (the whole item as entered). Scale from per100g when you know the grams eaten. nutritionWarnings (only when present) flags numbers that look wrong; confirm them with the person before relying on them.",
 			inputSchema: z.object({
 				itemId: UuidSchema.describe("Cargo item id"),
 			}),
@@ -1230,6 +1233,23 @@ export function createReadToolDefs(env: McpToolsEnv) {
 			},
 		}),
 	];
+}
+
+/**
+ * Fingerprint of the caller's own tools/list (gap 1). Loaded lazily: the
+ * fingerprint module imports the tool registry, which imports this file.
+ */
+async function currentToolsListFingerprint(
+	env: McpToolsEnv,
+): Promise<string | null> {
+	try {
+		const { toolsListFingerprintForEnv } = await import("../tools-fingerprint");
+		return await toolsListFingerprintForEnv(
+			env as unknown as Parameters<typeof toolsListFingerprintForEnv>[0],
+		);
+	} catch {
+		return null;
+	}
 }
 
 export function registerReadTools(server: McpServer, env: McpToolsEnv): void {

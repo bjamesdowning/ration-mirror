@@ -431,10 +431,26 @@ export function buildMcpProtectedResourceMetadata(
 	};
 }
 
-export function buildMcpServerCard(request: Request) {
+export function buildMcpServerCard(
+	request: Request,
+	opts?: {
+		/** `fingerprintToolsList` of the anonymous tools/list (gap 1). */
+		toolsListFingerprint?: string | null;
+	},
+) {
 	const mcpBase = mcpOrigin(request);
 	return {
 		schemaVersion: "2025-06-18",
+		/**
+		 * The server is stateless, so it cannot push list_changed across a
+		 * deploy. Compare `fingerprint` with get_context versions.toolsList or
+		 * your cached copy; if it changed, call tools/list again. Flag-gated
+		 * tools can make a signed-in person's fingerprint differ.
+		 */
+		toolsList: {
+			fingerprint: opts?.toolsListFingerprint ?? null,
+			listChanged: true,
+		},
 		serverInfo: {
 			name: "Ration MCP",
 			title: "Ration Kitchen Agent Server",

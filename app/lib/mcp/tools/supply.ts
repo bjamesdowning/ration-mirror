@@ -289,7 +289,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "complete_supply_list",
 			description:
-				"Dock purchased items from Live Supply into pantry inventory and remove them from the list. Saved lists cannot be docked — add items to Live first. Destructive — pass confirm:true.",
+				"Dock purchased items from Live Supply into pantry inventory and remove them from the list. Each item merges into the Cargo line it came from, else a Cargo line with the same name; a similar name merges only when it is the same food in the same unit family (mass, volume or count), otherwise it becomes a new Cargo line. The reply lists each item with mergedInto {id, name} and matchedBy (linked_item, exact_name or similar_name), or created {id, name}. Saved lists cannot be docked — add items to Live first. Destructive — pass confirm:true.",
 			inputSchema: z.object({
 				confirm: z.boolean(),
 				listId: UuidSchema.optional(),

@@ -53,6 +53,8 @@ export const MCP_TOOL_GROUPS = [
 			"update_cargo_item",
 			"search_foods",
 			"set_nutrition_match",
+			"list_nutrition_matches",
+			"clear_nutrition_match",
 			"adjust_cargo_item",
 			"remove_cargo_item",
 			"get_expiring_items",
@@ -134,7 +136,50 @@ export const MCP_TOOL_GROUPS = [
 			"quick_eat_cargo",
 		],
 	},
+	{
+		name: "Daily Fuel",
+		tools: [
+			"log_diary_food",
+			"update_diary_food",
+			"void_diary_food",
+			"set_diary_layout",
+			"save_diary_food_to_kitchen",
+			"quote_food_log",
+			"propose_food_log",
+			"lookup_food_barcode",
+			"list_saved_foods",
+			"save_food",
+			"delete_saved_food",
+		],
+	},
+	{
+		name: "Apple Health",
+		tools: [
+			"get_health_export_status",
+			"set_health_export",
+			"get_health_export_preview",
+			"clear_health_export",
+		],
+	},
 ] as const;
+
+/**
+ * Every MCP tool name, as registered when every feature is on (Chef 1.12.0
+ * item 5). The server card and docs list all of them; a signed-in person's
+ * tools/list leaves out the ones switched off for them.
+ */
+export const MCP_ALL_TOOL_NAMES: readonly string[] = MCP_TOOL_GROUPS.flatMap(
+	(group) => [...group.tools],
+);
+
+/** Groups Copilot adds only on request (Daily Fuel) or never (Apple Health). */
+const COPILOT_OPTIONAL_GROUPS = new Set<string>(["Daily Fuel", "Apple Health"]);
+
+/** Tools every Copilot turn gets: the MCP groups minus the optional ones. */
+export const COPILOT_DEFAULT_MCP_TOOL_NAMES: readonly string[] =
+	MCP_TOOL_GROUPS.filter(
+		(group) => !COPILOT_OPTIONAL_GROUPS.has(group.name),
+	).flatMap((group) => [...group.tools]);
 
 export const AGENT_SKILLS = [
 	{
@@ -445,7 +490,10 @@ export function buildMcpServerCard(
 		 * The server is stateless, so it cannot push list_changed across a
 		 * deploy. Compare `fingerprint` with get_context versions.toolsList or
 		 * your cached copy; if it changed, call tools/list again. Flag-gated
-		 * tools can make a signed-in person's fingerprint differ.
+		 * tools can make a signed-in person's fingerprint differ: `fingerprint`
+		 * is the list a caller with no features switched on sees, while
+		 * `capabilities.tools` names every tool the server has (Chef 1.12.0
+		 * item 5). Every fingerprinted tool is in `capabilities.tools`.
 		 */
 		toolsList: {
 			fingerprint: opts?.toolsListFingerprint ?? null,
@@ -477,6 +525,7 @@ export function buildMcpServerCard(
 				},
 				{ name: "ration_capabilities", uri: "ration://capabilities" },
 				{ name: "ration_connection_guide", uri: "ration://guides/connect" },
+				{ name: "ration_guide", uri: "ration://guide" },
 			],
 			prompts: [
 				{

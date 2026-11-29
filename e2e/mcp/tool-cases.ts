@@ -74,6 +74,13 @@ const warningCodes = (row: Row | undefined) =>
 		(warning) => warning.code,
 	);
 
+/** All three per-100 g codes, in the order cargoNutritionWarnings adds them. */
+const PER100G_CODES = [
+	"per100g_energy_too_high",
+	"per100g_macros_over_100g",
+	"per100g_energy_macro_mismatch",
+];
+
 type SummaryDay = { date: string; energyKcal: number };
 const summaryDay = (data: unknown, date: string) =>
 	(record(data).days as SummaryDay[]).find((day) => day.date === date);
@@ -131,6 +138,8 @@ export const TOOL_CASES: ToolCase[] = [
 			expect(typeof milk?.expiresAt).toBe("string");
 			expect(milk?.nutrition).toBeTruthy();
 			expect(milk?.tags).toEqual(["dairy"]);
+			const honey = rows(data).find((row) => row.id === ctx.ids.cargoHoneyId);
+			expect(warningCodes(record(honey))).toEqual(PER100G_CODES);
 			const carrots = rows(data).find(
 				(row) => row.id === ctx.ids.cargoCarrotsId,
 			);
@@ -698,31 +707,15 @@ export const TOOL_CASES: ToolCase[] = [
 			name: "E2E kimchi",
 			quantity: 300,
 			unit: "g",
-			nutrition: {
-				// The override schema needs every field; unknown ones are null.
-				per100g: {
-					energyKcal: 5000,
-					proteinG: 90,
-					fatG: 90,
-					carbG: 90,
-					fiberG: null,
-					sugarG: null,
-					satFatG: null,
-					sodiumMg: null,
-					saltG: null,
-				},
-			},
 		}),
 		maxBytes: 3_000,
 		check: (data) => {
 			const item = record(record(data).item);
 			expect(item.name).toBe("E2E kimchi");
-			expect(warningCodes(item)).toEqual([
-				"per100g_energy_too_high",
-				"per100g_macros_over_100g",
-				"per100g_energy_macro_mismatch",
-			]);
-			expect(record(record(item.nutrition).per100g).energyKcal).toBe(5000);
+			expect(item.quantity).toBe(300);
+			// nutrition-engine is off here, so no snapshot and no warnings.
+			// The per-100 g warnings are checked on the seeded Honey row.
+			expect(item).not.toHaveProperty("nutritionWarnings");
 		},
 	},
 	{
@@ -748,7 +741,9 @@ export const TOOL_CASES: ToolCase[] = [
 		args: (ctx) => ({ itemId: ctx.ids.cargoHoneyId }),
 		maxBytes: 2_000,
 		check: (data) => {
-			expect(record(data).quantity).toBe(340);
+			const honey = record(data);
+			expect(honey.quantity).toBe(340);
+			expect(warningCodes(honey)).toEqual(PER100G_CODES);
 		},
 	},
 	// Phase 3 (#14): a Meal with no ingredients is not "100% cookable".

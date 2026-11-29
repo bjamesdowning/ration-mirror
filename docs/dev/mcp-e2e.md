@@ -32,7 +32,7 @@ Worker vars: `RATION_ENV=development`, `MCP_OAUTH_ENABLED=false` (API key auth o
 |------|---------|
 | `vitest.mcp-e2e.config.ts` | Vitest config for this suite only. Not part of `test:unit`. |
 | `e2e/mcp/global-setup.ts` | Bundle, Miniflare, migrations, seed, teardown. |
-| `e2e/mcp/seed.ts` | The test kitchen: user, kitchen, API key, consents, tags, Cargo (including a name stored with decomposed accents a jar whose per-serving nutrition is the whole jar, and Free range eggs, Honey and Unsalted butter for the bunched-score cases), four meals (two with a nutrition snapshot, one with no ingredients, one imported chili whose numbers look wrong), and a cooked Manifest entry. Fixed ids in `SEED_IDS`. |
+| `e2e/mcp/seed.ts` | The test kitchen: user, kitchen, API key, consents, tags, Cargo (including a name stored with decomposed accents a jar whose per-serving nutrition is the whole jar, and Free range eggs, Honey and Unsalted butter for the bunched-score cases; Honey carries an impossible label, 5000 kcal and 90 g each of protein, fat and carbs per 100 g, for the per-100 g warnings), four meals (two with a nutrition snapshot, one with no ingredients, one imported chili whose numbers look wrong), and a cooked Manifest entry. Fixed ids in `SEED_IDS`. |
 | `e2e/mcp/vector-stub.ts` | The Vectorize stub: scenario names and scores, their cached embeddings, and the stub worker source. |
 | `e2e/mcp/harness.ts` | `McpTestClient` (JSON and SSE replies, session header) and the shared checks: `findDeniedKeys`, `findBadTimestamps`, `envelopeOf`. |
 | `e2e/mcp/tool-cases.ts` | One entry per `tools/call`. |
@@ -81,6 +81,7 @@ Name matching for stock writes only goes wrong with real scores, which sit close
 - `vectorScenarios` lists query names and the matches the index returns for each, with the scores seen live on 1.11.47: `"egg"` gives Honey 0.950 and Free range eggs 0.989; `"butter"` gives E2E peanut butter 0.954 and Unsalted butter 0.993; `"peanut butter"` gives Unsalted butter 0.96 on top of the jar at 0.95; `"e2e KIMCHI"` gives Honey 0.95.
 - `vectorCacheEntries` writes a cached embedding for each name to `RATION_KV` under the same keys `embedBatchWithCache` reads (legacy and gemma-2), so no AI call is needed. The vector holds only the scenario number. If the production cache key or vector size changes, the egg and butter cases fail (the search comes back empty and the name is `not_found`), so update `vectorCacheEntries` with it.
 - The stub worker's `query` returns that scenario's matches for the seeded kitchen only. `upsert`, `insert` and `deleteByIds` are accepted and ignored, so a line added during the run is never indexed, like a line whose embedding is still being backfilled. That makes "exact name right after `add_cargo_item`" deterministic: `adjust_cargo_item:just-added-exact-name` would hit Honey if the pantry lookup did not run first.
+- `nutrition-engine` stays off in this suite, so `add_cargo_item` and `update_cargo_item` ignore a nutrition override here. The per-100 g warnings are checked on the seeded Honey row through `list_inventory` and `get_cargo_item`; the add and update replies are covered by unit tests.
 
 To add a scenario, append it to `vectorScenarios` with seeded ids, and pass the name exactly as the tool sends it to vector search.
 

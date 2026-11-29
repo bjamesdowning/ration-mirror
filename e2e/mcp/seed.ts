@@ -180,6 +180,28 @@ const PEANUT_BUTTER_NUTRITION = {
 };
 
 /**
+ * An impossible label on Honey: 5000 kcal and 90 g each of protein, fat and
+ * carbs per 100 g. It trips all three Cargo per-100 g warnings (#16 follow-up).
+ * Seeded because add/update ignore nutrition overrides while nutrition-engine
+ * is off, and this suite keeps it off.
+ */
+const HONEY_BAD_NUTRITION = {
+	...CARGO_NUTRITION,
+	per100g: {
+		energyKcal: 5000,
+		proteinG: 90,
+		fatG: 90,
+		carbG: 90,
+		fiberG: null,
+		sugarG: null,
+		satFatG: null,
+		sodiumMg: null,
+		saltG: null,
+	},
+	perServing: null,
+};
+
+/**
  * An imported chili: servings left at 1, half the weight matched, and salt
  * with no sodium. Only "beef mince" (index 0) has an attribution (#16).
  */
@@ -364,7 +386,7 @@ export async function seedMcpKitchen(
 			quantity: 340,
 			unit: "g",
 			expiresAt: null,
-			nutrition: null,
+			nutrition: HONEY_BAD_NUTRITION,
 			createdAt: nowS - 4,
 		},
 		{

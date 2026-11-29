@@ -3,6 +3,7 @@ import {
 	McpCargoNutritionField,
 	mcpNutritionToSnapshot,
 	parseMcpCargoNutrition,
+	parseMcpMealNutritionOverride,
 	readMcpCargoNutrition,
 } from "../cargo-nutrition-input";
 
@@ -104,5 +105,50 @@ describe("McpCargoNutritionField (SDK-facing)", () => {
 		});
 		const cleared = McpCargoNutritionField.safeParse(null);
 		expect(readMcpCargoNutrition(cleared.data)).toEqual({ kind: "clear" });
+	});
+});
+
+describe("parseMcpMealNutritionOverride", () => {
+	it("accepts flat per-serving values with aliases", () => {
+		const out = parseMcpMealNutritionOverride({
+			calories: 540,
+			protein: 32,
+			fatG: 18,
+			carbsG: "61",
+		});
+		expect(out).toMatchObject({
+			kind: "set",
+			perServing: { energyKcal: 540, proteinG: 32, fatG: 18, carbG: 61 },
+		});
+	});
+
+	it("null clears", () => {
+		expect(parseMcpMealNutritionOverride(null)).toEqual({ kind: "clear" });
+	});
+
+	it("names the bad field", () => {
+		expect(
+			parseMcpMealNutritionOverride({
+				energyKcal: 540,
+				proteinG: 32,
+				fatG: -1,
+				carbG: 61,
+			}),
+		).toMatchObject({ kind: "invalid", field: "nutritionOverride.fatG" });
+		expect(
+			parseMcpMealNutritionOverride({ energyKcal: 540, proteinG: 32, fatG: 1 }),
+		).toMatchObject({ kind: "invalid", field: "nutritionOverride.carbG" });
+		expect(
+			parseMcpMealNutritionOverride({
+				energyKcal: 1,
+				proteinG: 1,
+				fatG: 1,
+				carbG: 1,
+				gramsPerUnit: 30,
+			}),
+		).toMatchObject({
+			kind: "invalid",
+			field: "nutritionOverride.gramsPerUnit",
+		});
 	});
 });

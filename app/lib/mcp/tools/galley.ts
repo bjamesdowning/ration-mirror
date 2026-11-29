@@ -10,7 +10,10 @@ import {
 } from "../../meal-selection.server";
 import { createMeal, deleteMeal, updateMeal } from "../../meals.server";
 import { isPlanFuelActionsEnabled } from "../../nutrition/fast-log-flag.server";
-import { setMealNutritionOverride } from "../../nutrition/persist.server";
+import {
+	recomputeAndStoreMealNutrition,
+	setMealNutritionOverride,
+} from "../../nutrition/persist.server";
 import { kitchenTodayForOrganization } from "../../org-supply-settings.server";
 import { parseDirections } from "../../schemas/directions";
 import { SLOT_TYPES } from "../../schemas/manifest";
@@ -29,6 +32,7 @@ import {
 import {
 	MCP_MEAL_NUTRITION_OVERRIDE_DESCRIPTION,
 	McpMealNutritionOverrideField,
+	pickUpdateMealNutritionOverride,
 	readMcpMealNutritionOverride,
 } from "../cargo-nutrition-input";
 import { err, ok } from "../envelope";
@@ -82,9 +86,13 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "update_meal",
 			description:
-				"Update a Meal in the Galley. Round-trip: list_meals → modify → pass the complete meal object including id. The reply echoes each Ingredient's isOptional so you can confirm optional lines were kept. Nutrition is computed from Ingredients; to set it by hand (e.g. the recipe states it), pass nutritionOverride per serving, or null to go back to computed totals. The reply's nutrition.source is user_override while an override is set.",
+				"Update a Meal in the Galley. Round-trip: list_meals → modify → pass the complete meal object including id. The reply echoes each Ingredient's isOptional so you can confirm optional lines were kept. Nutrition is computed from Ingredients; to set it by hand (e.g. the recipe states it), pass nutritionOverride per serving (top level, or inside meal; not both), or null to go back to computed totals. The reply always has the nutrition block: source is user_override while an override is set; after null it is the recomputed totals (null only while they are still being computed).",
 			inputSchema: z.object({
-				meal: McpUpdateMealWireSchema,
+				meal: McpUpdateMealWireSchema.extend({
+					nutritionOverride: McpMealNutritionOverrideField.optional().describe(
+						"Same as the top-level nutritionOverride. Send it in one place only.",
+					),
+				}),
 				nutritionOverride: McpMealNutritionOverrideField.optional().describe(
 					MCP_MEAL_NUTRITION_OVERRIDE_DESCRIPTION,
 				),
@@ -93,10 +101,30 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			handler: async (ctx, a) => {
-				const override = readMcpMealNutritionOverride(a.nutritionOverride);
+				const picked = pickUpdateMealNutritionOverride(
+					a.nutritionOverride,
+					a.meal.nutritionOverride,
+				);
+				if (picked.kind === "conflict") {
+					return err(
+						"update_meal",
+						"invalid_input",
+						"nutritionOverride was sent both at the top level and inside meal. Send it once.",
+						{
+							details: { field: "meal.nutritionOverride" },
+							recoveryHint:
+								"Keep the top-level nutritionOverride and remove meal.nutritionOverride.",
+						},
+					);
+				}
+				const override = readMcpMealNutritionOverride(picked.raw);
 				if (override?.kind === "invalid") {
+					const field =
+						picked.kind === "nested"
+							? `meal.${override.field}`
+							: override.field;
 					return err("update_meal", "invalid_input", override.message, {
-						details: { field: override.field },
+						details: { field },
 						recoveryHint:
 							"Send nutritionOverride as { energyKcal, proteinG, fatG, carbG } per serving, null to clear, or omit it.",
 					});
@@ -127,6 +155,16 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 						resolveAgentFlagContext(env, ctx),
 					);
 					nutrition = stored ?? null;
+					if (override.kind === "clear") {
+						// Return the recomputed Ingredient totals, not an empty reply.
+						nutrition = await recomputeAndStoreMealNutrition(
+							env,
+							env.DB,
+							id,
+							ctx.organizationId,
+							resolveAgentFlagContext(env, ctx),
+						).catch(() => null);
+					}
 				}
 				const nameFields = storedMealNameFields(
 					storedMealName(submittedName),
@@ -159,7 +197,9 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 							isOptional: i.isOptional === true,
 						})),
 						tags: updated.tags,
-						...(nutrition ? { nutrition } : {}),
+						...(nutrition || override?.kind === "clear"
+							? { nutrition: nutrition ?? null }
+							: {}),
 					},
 					warnings.length > 0 ? { warnings } : undefined,
 				);

@@ -131,7 +131,9 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "list_inventory",
 		tool: "list_inventory",
 		args: () => ({}),
-		maxBytes: 8_500,
+		// 8973 B on 1.11.48: the seeded Honey row adds a full snapshot and
+		// three per-100 g warnings (about 1.9 KB).
+		maxBytes: 10_000,
 		check: (data, ctx) => {
 			expect(rows(data)).toHaveLength(9);
 			const milk = rows(data).find((row) => row.id === ctx.ids.cargoMilkId);
@@ -739,7 +741,8 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "get_cargo_item:honey-untouched",
 		tool: "get_cargo_item",
 		args: (ctx) => ({ itemId: ctx.ids.cargoHoneyId }),
-		maxBytes: 2_000,
+		// 2418 B: snapshot plus three per-100 g warnings.
+		maxBytes: 3_000,
 		check: (data) => {
 			const honey = record(data);
 			expect(honey.quantity).toBe(340);

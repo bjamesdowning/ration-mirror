@@ -1774,7 +1774,7 @@ A separate Cloudflare Worker (`ration-mcp`) exposes the Ration pantry to AI agen
 
 | Tool | Type | Scope | Description | Rate Category |
 |------|------|-------|-------------|---------------|
-| `search_ingredients` | Read | `mcp:read` | Semantic pantry search (recall threshold 0.60). An exact pantry name (case-insensitive) always comes first, then semantic hits. Each hit includes `matchScore`, `reason` and `cookMatch` (true at ≥ 0.78 when the name agrees) | mcp_search (20/min) |
+| `search_ingredients` | Read | `mcp:read` | Semantic pantry search (recall threshold 0.60). An exact pantry name (case-insensitive) always comes first, then pantry names containing every query word that agree (`contained_name`), then semantic hits; hits for deleted Cargo are skipped. Each hit includes `matchScore`, `reason` and `cookMatch` (true at ≥ 0.78 when the name agrees) | mcp_search (20/min) |
 | `list_inventory` | Read | `mcp:read` | Cursor-paginated cargo list (default 100, max 200), `meta.nextCursor` for next page | mcp_list (30/min) |
 | `get_cargo_item` | Read | `mcp:read` | One pantry item (name, quantity, unit, domain, tags, expiresAt, nutrition when present) | mcp_list (30/min) |
 | `get_supply_list` | Read | `mcp:read` | Live Supply, cursor-paginated (default 50, max 100). `sourceMeals` only when `includeSourceMeals` is true. Optional `listId` when the supply list library is on. No MCP tool can turn that library on. | mcp_list (30/min) |
@@ -1807,12 +1807,12 @@ A separate Cloudflare Worker (`ration-mcp`) exposes the Ration pantry to AI agen
 | `commit_manifest_plan` | Write | `mcp:manifest:write` | Commit a confirmed multi-entry schedule (optionally sync supply) | mcp_write (15/min) |
 | `update_meal_plan_entry` | Write | `mcp:manifest:write` | Patch date/slot/servings/notes/order; cannot edit consumed | mcp_write (15/min) |
 | `remove_meal_plan_entry` | Write | `mcp:manifest:write` | Remove a meal plan entry by id | mcp_write (15/min) |
-| `add_supply_item` | Write | `mcp:supply:write` | Add a line to Live Supply (optional `listId` for a saved list when the library is enabled) | mcp_write (15/min) |
+| `add_supply_item` | Write | `mcp:supply:write` | Add a line to Live Supply (optional `listId` for a saved list when the library is enabled; optional `cargoId` links it to a Cargo item so docking merges into that item) | mcp_write (15/min) |
 | `update_supply_item` | Write | `mcp:supply:write` | Update a Live Supply line; quantity may be 0 (buy reminder). No note field. | mcp_write (15/min) |
 | `remove_supply_item` | Write | `mcp:supply:write` | Remove item from the supply list | mcp_write (15/min) |
 | `mark_supply_purchased_bulk` | Write | `mcp:supply:write` | Mark one or many supply items purchased/unpurchased | mcp_write (15/min) |
 | `sync_supply_from_selected_meals` | Write | `mcp:supply:write` | Rebuild supply from manifest + Galley selections. Summary is net lines (new, removed, changed), not rows rewritten. `addedItems` aliases `newLines`. | mcp_supply_sync (8/min) |
-| `complete_supply_list` | Write | `mcp:supply:write` + `mcp:inventory:write` | Dock purchased Live Supply items into Cargo with the dock merge rules and remove them from the list; reply `items[]` with `mergedInto {id, name}` or `created {id, name}`. Requires `confirm: true` | mcp_write (15/min) |
+| `complete_supply_list` | Write | `mcp:supply:write` + `mcp:inventory:write` | Dock purchased Live Supply items into Cargo with the dock merge rules and remove them from the list; reply `items[]` with `matchedBy` (`linked_item`, `exact_name`, `contained_name`, `similar_name`, or null for a new line) and `mergedInto {id, name}` or `created {id, name}`. Optional `itemIds` docks only those purchased lines (`skippedItemIds` lists the rest). Requires `confirm: true` | mcp_write (15/min) |
 | `create_supply_list` | Write | `mcp:supply:write` | Create a Saved or Template list. Flag-gated. | mcp_write (15/min) |
 | `duplicate_supply_list` | Write | `mcp:supply:write` | Duplicate a list into an independent Saved/Template copy. Flag-gated. | mcp_write (15/min) |
 | `archive_supply_list` | Write | `mcp:supply:write` | Archive a Saved list. Flag-gated. | mcp_write (15/min) |

@@ -36,6 +36,48 @@ describe("cargoServingBasis", () => {
 		).toEqual({ basis: "one_unit", grams: 340, description: null });
 	});
 
+	it("names the whole stock for typed values on a g or ml item (Chef 1.12.0 item 8)", () => {
+		// 1 l of milk: the server scaled perServing to the whole litre, so it
+		// is not "one unit" and grams is the stock weight.
+		expect(
+			cargoServingBasis(
+				{
+					source: "user_override",
+					per100g: { energyKcal: 61, proteinG: 3.2, fatG: 3.3, carbG: 4.8 },
+					perServing: { energyKcal: 629, proteinG: 33, fatG: 34, carbG: 49 },
+				},
+				{ quantity: 1, unit: "l", name: "Whole milk" },
+			),
+		).toEqual({
+			basis: "package_total",
+			grams: expect.any(Number),
+			description: null,
+		});
+		expect(
+			cargoServingBasis(
+				{
+					source: "user_override",
+					per100g,
+					perServing: { energyKcal: 2000 },
+				},
+				{ quantity: 500, unit: "g", name: "Granola" },
+			),
+		).toEqual({ basis: "package_total", grams: 500, description: null });
+	});
+
+	it("keeps one_unit for counted items (Chef 1.12.0 item 8)", () => {
+		expect(
+			cargoServingBasis(
+				{
+					source: "user_override",
+					per100g,
+					perServing: { energyKcal: 1360, proteinG: 34, fatG: 68, carbG: 153 },
+				},
+				{ quantity: 3, unit: "unit", name: "Peanut butter jar" },
+			),
+		).toEqual({ basis: "one_unit", grams: 340, description: null });
+	});
+
 	it("names a package total when there are no per-100 g values", () => {
 		expect(
 			cargoServingBasis({

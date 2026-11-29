@@ -450,7 +450,11 @@ export function cargoNutritionWarnings(
 
 	const servingKcal = perServing ? finite(perServing.energyKcal) : null;
 	const per100Kcal = per100g ? finite(per100g.energyKcal) : null;
+	// Chef 1.12.0 item 8: with typed per-100 g values the server itself sets
+	// perServing to the whole stock (g/ml items), so it is not a mistake.
+	const serverScaledTotal = nutrition.source === "user_override" && per100g;
 	if (
+		!serverScaledTotal &&
 		servingKcal != null &&
 		servingKcal > 0 &&
 		per100Kcal != null &&
@@ -630,6 +634,34 @@ export function cargoMissingNutritionWarnings(
 }
 
 /**
+ * Dock reply (Chef 1.12.0 item 10): each new Cargo line keeps its
+ * `nutritionOutcome` and, when no numbers were attached, gets the same
+ * `nutritionWarnings` add_cargo_item returns, so the agent knows to call
+ * search_foods / set_nutrition_match. Merged lines are unchanged.
+ */
+export function withDockNutritionHints<T extends object>(result: T): T {
+	const items = (
+		result as {
+			items?: ReadonlyArray<{
+				status: string;
+				nutritionOutcome?: CargoNutritionOutcomeInput;
+			}>;
+		}
+	).items;
+	if (!items) return result;
+	return {
+		...result,
+		items: items.map((item) => {
+			if (item.status !== "created") return item;
+			const warnings = cargoMissingNutritionWarnings(item.nutritionOutcome);
+			return warnings.length > 0
+				? { ...item, nutritionWarnings: warnings }
+				: item;
+		}),
+	};
+}
+
+/**
  * How trustworthy the stored Cargo numbers are, for agents:
  * user (typed or confirmed), high / medium (USDA name match), estimate (AI).
  */
@@ -652,10 +684,13 @@ export function cargoNutritionMatchQuality(
 }
 
 /**
- * What a Cargo item's `perServing` block covers (1.11.49 live-check gap 6).
+ * What a Cargo item's `perServing` block covers (1.11.49 live-check gap 6,
+ * Chef 1.12.0 item 8).
  * - household_portion: a USDA household serving, e.g. 30 g (USDA match).
  * - one_unit: one counted unit, from gramsPerUnit typed with per-100 g values.
- * - package_total: the whole item as entered, when no per-100 g values exist.
+ * - package_total: the whole stock as entered. Typed per-100 g values on a
+ *   g/ml item land here (perServing is the stock, `grams` its weight), as do
+ *   items with no per-100 g values.
  * `per100g` is always the authoritative density; `grams` is the serving mass
  * when it is known.
  */
@@ -663,6 +698,13 @@ export type CargoServingBasis = {
 	basis: "household_portion" | "one_unit" | "package_total";
 	grams: number | null;
 	description: string | null;
+};
+
+/** The Cargo line the nutrition belongs to, to tell a unit from the stock. */
+export type CargoStock = {
+	quantity?: number | null;
+	unit?: string | null;
+	name?: string | null;
 };
 
 const SERVING_RATIO_KEYS = ["energyKcal", "proteinG", "fatG", "carbG"] as const;
@@ -681,8 +723,20 @@ function servingGramsFromRatio(
 	return null;
 }
 
+const MASS_OR_VOLUME_UNITS = new Set(["g", "kg", "ml", "l"]);
+
+function stockGrams(stock: CargoStock | undefined): number | null {
+	if (!stock || typeof stock.quantity !== "number") return null;
+	return convertIngredientAmountToGrams(
+		stock.quantity,
+		toSupportedUnit(stock.unit ?? ""),
+		stock.name ?? "",
+	);
+}
+
 export function cargoServingBasis(
 	nutrition: unknown,
+	stock?: CargoStock,
 ): CargoServingBasis | null {
 	if (!isRecord(nutrition) || !isRecord(nutrition.perServing)) return null;
 	const per100g = isRecord(nutrition.per100g) ? nutrition.per100g : null;
@@ -697,7 +751,23 @@ export function cargoServingBasis(
 	if (nutrition.source === "usda") {
 		return { basis: "household_portion", grams, description };
 	}
-	if (per100g) return { basis: "one_unit", grams, description: null };
+	if (per100g) {
+		const unit = toSupportedUnit(stock?.unit ?? "");
+		const whole = stockGrams(stock);
+		const isWholeStock =
+			(unit != null && MASS_OR_VOLUME_UNITS.has(unit)) ||
+			(whole != null &&
+				grams != null &&
+				Math.abs(grams - whole) <= Math.max(1, whole * 0.02));
+		if (isWholeStock) {
+			return {
+				basis: "package_total",
+				grams: whole ?? grams,
+				description: null,
+			};
+		}
+		return { basis: "one_unit", grams, description: null };
+	}
 	return { basis: "package_total", grams: null, description: null };
 }
 
@@ -705,13 +775,46 @@ export function cargoServingBasis(
  * Cargo nutrition as returned to agents: the stored snapshot plus matchQuality
  * and, when perServing is set, `serving` saying what perServing covers.
  */
-export function agentCargoNutrition(nutrition: unknown): unknown {
+export function agentCargoNutrition(
+	nutrition: unknown,
+	stock?: CargoStock,
+): unknown {
 	if (!isRecord(nutrition)) return nutrition;
 	const matchQuality = cargoNutritionMatchQuality(nutrition);
-	const serving = cargoServingBasis(nutrition);
+	const serving = cargoServingBasis(nutrition, stock);
 	return {
 		...nutrition,
 		...(matchQuality ? { matchQuality } : {}),
 		...(serving ? { serving } : {}),
+	};
+}
+
+/** Where a Meal's per-serving numbers came from, for agents (Chef 1.12.0 item 6). */
+export type AgentMealNutritionSource = "computed" | "meal_override";
+
+/**
+ * Meal nutrition as returned to agents (Chef 1.12.0 item 6). The stored
+ * snapshot only marks a hand-set Meal override (`source: user_override`);
+ * computed totals have no source, and each attribution reuses the Cargo
+ * snapshot's `user_override` for values someone typed on a Cargo item. Both
+ * read as "override" to an agent. The reply always carries
+ * `source: computed | meal_override`, and an attribution built from typed
+ * Cargo values says `cargo_user_values`. Stored data is unchanged.
+ */
+export function agentMealNutrition(nutrition: unknown): unknown {
+	if (!isRecord(nutrition)) return nutrition;
+	const source: AgentMealNutritionSource =
+		nutrition.source === "user_override" ? "meal_override" : "computed";
+	const attributions = Array.isArray(nutrition.attributions)
+		? nutrition.attributions.map((row) =>
+				isRecord(row) && row.source === "user_override"
+					? { ...row, source: "cargo_user_values" }
+					: row,
+			)
+		: nutrition.attributions;
+	return {
+		...nutrition,
+		source,
+		...(attributions !== undefined ? { attributions } : {}),
 	};
 }

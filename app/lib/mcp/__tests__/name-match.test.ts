@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { SIMILARITY_THRESHOLDS } from "~/lib/vector.server";
 import {
+	containedNameScore,
 	cookMatchForScore,
 	decideStockNameMatch,
 	foldStockName,
 	NAME_SEARCH_RECALL_THRESHOLD,
+	rankIngredientSearchHits,
 	resolveStockNameInIndex,
 	STOCK_NAME_MATCH_THRESHOLD,
 	STOCK_NAME_SCORE_GAP,
@@ -458,5 +460,37 @@ describe("stockNameDisambiguationNote counts (#13 follow-up)", () => {
 		expect(
 			stockNameDisambiguationNote("butter", "name_disagrees", retry, 2),
 		).toContain("The top pantry match");
+	});
+});
+
+describe("contained_name matchScore (Chef 1.12.1 F4)", () => {
+	it("scores a contained hit at or above the cook threshold, below exact", () => {
+		const ranked = rankIngredientSearchHits("milk", null, [], 5, 0.78, [
+			{ id: "whole", name: "Whole milk" },
+		]);
+		expect(ranked[0]).toMatchObject({
+			reason: "contained_name",
+			cookMatch: true,
+			matchScore: 0.89,
+		});
+	});
+
+	it("keeps a higher vector score and grows with word coverage", () => {
+		const row = { id: "whole", name: "Whole milk" };
+		const ranked = rankIngredientSearchHits(
+			"milk",
+			null,
+			[{ row, score: 0.95 }],
+			5,
+			0.78,
+			[row],
+		);
+		expect(ranked[0]?.matchScore).toBe(0.95);
+		expect(
+			containedNameScore("whole milk", "Organic whole milk"),
+		).toBeGreaterThan(containedNameScore("milk", "Organic whole milk"));
+		expect(
+			containedNameScore("milk", "Organic whole milk"),
+		).toBeGreaterThanOrEqual(0.78);
 	});
 });

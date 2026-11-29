@@ -221,6 +221,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 					name: item.name,
 					quantity: item.quantity,
 					unit: item.unit,
+					sourceCargoId: item.sourceCargoId ?? null,
 				});
 			},
 		}),

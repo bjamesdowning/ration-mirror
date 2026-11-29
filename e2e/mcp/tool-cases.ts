@@ -1454,6 +1454,10 @@ export const TOOL_CASES: ToolCase[] = [
 				reason: "contained_name",
 				cookMatch: true,
 			});
+			// Chef 1.12.1 F4: a contained_name hit is never scored 0.
+			const score = Number(matches[0]?.matchScore);
+			expect(score).toBeGreaterThanOrEqual(0.78);
+			expect(score).toBeLessThan(1);
 		},
 	},
 	{
@@ -1493,6 +1497,94 @@ export const TOOL_CASES: ToolCase[] = [
 			expect(reply.fuelEntryId).toBe(moved.fuelEntryId);
 			expect(reply.previousIntakeId).toBe(moved.intakeId);
 			expect(reply.replayed).toBe(false);
+		},
+	},
+	// Chef 1.12.1 live check (1.12.2 fix-up). nutrition-engine is off in this
+	// suite, so nutrition hints (F2) are covered by the SQLite tests.
+	{
+		id: "add_supply_item:f1-zorbleflax",
+		tool: "add_supply_item",
+		freshRateWindow: true,
+		args: () => ({ name: "E2E QA150 Zorbleflax", quantity: 1, unit: "unit" }),
+		maxBytes: 1_000,
+	},
+	{
+		id: "mark_supply_purchased_bulk:f1",
+		tool: "mark_supply_purchased_bulk",
+		args: (ctx) => ({
+			itemIds: [record(ctx.data("add_supply_item:f1-zorbleflax")).id],
+		}),
+		maxBytes: 1_500,
+	},
+	{
+		id: "complete_supply_list:f1-operation-key",
+		tool: "complete_supply_list",
+		args: (ctx) => ({
+			confirm: true,
+			itemIds: [record(ctx.data("add_supply_item:f1-zorbleflax")).id],
+			operationKey: key(42),
+		}),
+		maxBytes: 3_000,
+		check: (data) => {
+			// F1: the key comes back, and this first dock is not a replay.
+			const reply = record(data);
+			expect(reply.operationKey).toBe(key(42));
+			expect(reply.docked).toBe(1);
+			expect(reply.replayed).toBeUndefined();
+			expect((reply.items as Row[])[0]).toMatchObject({
+				name: "E2E QA150 Zorbleflax",
+				status: "created",
+			});
+		},
+	},
+	{
+		id: "complete_supply_list:f1-replay",
+		tool: "complete_supply_list",
+		args: (ctx) => ({
+			confirm: true,
+			itemIds: [record(ctx.data("add_supply_item:f1-zorbleflax")).id],
+			operationKey: key(42),
+		}),
+		maxBytes: 3_000,
+		check: (data, ctx) => {
+			// F1: a retry with the same key returns the first reply, docks nothing.
+			const first = record(ctx.data("complete_supply_list:f1-operation-key"));
+			const reply = record(data);
+			expect(reply.replayed).toBe(true);
+			expect(reply.operationKey).toBe(key(42));
+			expect(reply.items).toEqual(first.items);
+		},
+	},
+	{
+		id: "search_ingredients:f1-docked-once",
+		tool: "search_ingredients",
+		args: () => ({ query: "E2E QA150 Zorbleflax" }),
+		maxBytes: 3_000,
+		check: (data, ctx) => {
+			const created = record(
+				(
+					record(ctx.data("complete_supply_list:f1-operation-key"))
+						.items as Row[]
+				)[0]?.created,
+			);
+			const matches = (record(data).matches as Row[]).filter(
+				(row) => row.name === "E2E QA150 Zorbleflax",
+			);
+			expect(matches.map((row) => row.id)).toEqual([created.id]);
+		},
+	},
+	{
+		id: "get_supply_list:f5-source-cargo-id",
+		tool: "get_supply_list",
+		args: () => ({}),
+		maxBytes: 8_000,
+		check: (data) => {
+			// F5: every row says which Cargo line it came from (or null).
+			const items = record(data).items as Row[];
+			expect(items.length).toBeGreaterThan(0);
+			for (const item of items) {
+				expect(item).toHaveProperty("sourceCargoId");
+			}
 		},
 	},
 ];

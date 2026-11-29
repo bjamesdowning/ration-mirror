@@ -440,6 +440,9 @@ describe("MCP tools", () => {
 					cookMatch: true,
 				}),
 			]);
+			// Chef 1.12.1 F4: a contained_name hit with no vector score is not 0.
+			expect(data.matches[0].matchScore).toBeGreaterThanOrEqual(0.78);
+			expect(data.matches[0].matchScore).toBeLessThan(1);
 		});
 
 		it("does not claim cargo customFields and states the plan window", async () => {
@@ -659,6 +662,42 @@ describe("MCP tools", () => {
 			expect(env.ok).toBe(true);
 			expect(env.data).toBeNull();
 			expect(getSupplyListById).not.toHaveBeenCalled();
+		});
+
+		it("lists each row's sourceCargoId (Chef 1.12.1 F5)", async () => {
+			vi.mocked(getSupplyList).mockResolvedValueOnce({ id: "list-1" } as never);
+			vi.mocked(getSupplyListById).mockResolvedValueOnce({
+				id: "list-1",
+				name: "Live",
+				items: [
+					{
+						id: "s1",
+						name: "QA150 milk",
+						quantity: 1,
+						unit: "l",
+						domain: "food",
+						isPurchased: false,
+						sourceCargoId: "cargo-1",
+						createdAt: new Date("2026-11-29T10:00:00Z"),
+					},
+					{
+						id: "s2",
+						name: "QA150 bread",
+						quantity: 1,
+						unit: "unit",
+						domain: "food",
+						isPurchased: false,
+						sourceCargoId: null,
+						createdAt: new Date("2026-11-29T10:00:01Z"),
+					},
+				],
+			} as never);
+			const server = makeServer();
+			const data = parseOk(await getToolHandler(server, "get_supply_list")({}));
+			expect(data.items).toEqual([
+				expect.objectContaining({ id: "s1", sourceCargoId: "cargo-1" }),
+				expect.objectContaining({ id: "s2", sourceCargoId: null }),
+			]);
 		});
 	});
 

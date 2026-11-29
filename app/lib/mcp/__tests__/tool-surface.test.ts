@@ -143,6 +143,20 @@ describe("server instructions and guide (#21)", () => {
 	});
 });
 
+describe("stale tool lists (Chef 1.12.1 F8)", () => {
+	it("instructions, guide and get_context point at versions.toolsList", async () => {
+		expect(MCP_SERVER_INSTRUCTIONS).toContain("get_context.versions.toolsList");
+		expect(MCP_SERVER_INSTRUCTIONS).toMatch(/list tools again/);
+		expect(MCP_GUIDE_MARKDOWN).toMatch(
+			/earlier session[\s\S]*get_context\.versions\.toolsList/,
+		);
+		const tools = await listToolsForEnv(allOff);
+		const context = tools.find((tool) => tool.name === "get_context");
+		expect(context?.description).toMatch(/versions\.toolsList/);
+		expect(context?.description).toMatch(/cached/);
+	});
+});
+
 describe("invalid arguments (#17)", () => {
 	it("come back as a tool error naming the field, not a protocol error", async () => {
 		const client = await connectedClient(signedIn);

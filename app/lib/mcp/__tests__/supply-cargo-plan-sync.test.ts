@@ -206,6 +206,7 @@ describe("MCP supply sync cargo plan lines", () => {
 					userId: "user-1",
 				}),
 			}),
+			{ itemIds: undefined },
 		);
 	});
 });

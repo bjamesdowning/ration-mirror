@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getUserSettings } from "../../auth.server";
+import { getCargoByIds } from "../../cargo.server";
 import { isFeatureEnabled } from "../../feature-flags/flags.server";
 import { isPlanFuelActionsEnabled } from "../../nutrition/fast-log-flag.server";
 import { UNIT_FIELD_DESCRIPTION, UuidSchema } from "../../schemas/uuid";
@@ -36,6 +37,7 @@ import { resolveUnitDisplayMode } from "../../unit-display-mode";
 import { resolveAgentFlagContext } from "../agent-flag-context";
 import type { McpToolContext } from "../auth";
 import { err, featureDisabled, ok, type ToolEnvelope } from "../envelope";
+import { withDockNutritionHints } from "../nutrition-warnings";
 import {
 	defineSharedTool,
 	type McpToolsEnv,
@@ -67,7 +69,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "add_supply_item",
 			description:
-				"Add a line to Live Supply. Pass listId to write a saved list when the supply list library is enabled. Does not check off or dock. No note or tag fields.",
+				"Add a Supply Item to the Live Supply List, or to a saved list with listId. Pass cargoId to link the line to a Cargo item so docking merges into it. Does not check off or dock.",
 			inputSchema: z.object({
 				name: z.string().min(1),
 				quantity: z.number().positive().optional(),
@@ -77,11 +79,32 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 					.optional()
 					.default("food"),
 				listId: UuidSchema.optional(),
+				cargoId: UuidSchema.optional().describe(
+					"Cargo item this restocks; docking merges into it.",
+				),
 			}),
 			scopes: ["mcp:supply:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			handler: async (ctx, a) => {
+				if (a.cargoId) {
+					// Chef 1.12.0 item 1: only a Cargo item in this kitchen.
+					const [linked] = await getCargoByIds(env.DB, ctx.organizationId, [
+						a.cargoId,
+					]);
+					if (!linked) {
+						return err(
+							"add_supply_item",
+							"not_found",
+							"No Cargo item with that cargoId in this kitchen.",
+							{
+								recoveryHint:
+									"Call list_inventory or search_ingredients for the id, or leave cargoId out. Nothing was changed.",
+								details: { field: "cargoId" },
+							},
+						);
+					}
+				}
 				let list = await ensureSupplyList(env.DB, ctx.organizationId);
 				if (a.listId) {
 					const enabled = await isFeatureEnabled(
@@ -114,19 +137,21 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 					quantity: a.quantity,
 					unit: a.unit,
 					domain: a.domain ?? "food",
+					sourceCargoId: a.cargoId ?? null,
 				});
 				return ok("add_supply_item", {
 					id: item.id,
 					name: item.name,
 					quantity: item.quantity,
 					unit: item.unit,
+					sourceCargoId: item.sourceCargoId ?? null,
 				});
 			},
 		}),
 		defineSharedTool({
 			name: "update_supply_item",
 			description:
-				"Update a Live Supply line. Quantity may be 0 (still needed / reminder to buy); the line stays on the list. Use remove_supply_item to delete the line. Saved-list lines and notes are not edited here.",
+				"Update a Supply Item on the Live list. quantity may be 0 (still to buy).",
 			inputSchema: z.object({
 				itemId: UuidSchema,
 				name: z.string().min(1).optional(),
@@ -180,7 +205,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "remove_supply_item",
 			description:
-				"Remove an item from the supply list. If the user bought it, prefer mark_supply_purchased_bulk then complete_supply_list.",
+				"Remove a Supply Item from the list. If it was bought, use mark_supply_purchased_bulk then complete_supply_list.",
 			inputSchema: z.object({ itemId: UuidSchema }),
 			scopes: ["mcp:supply:write"],
 			rateLimitCategory: "mcp_write",
@@ -201,7 +226,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "mark_supply_purchased_bulk",
 			description:
-				"Purpose-built: mark many supply list items purchased/unpurchased in one call (max 50). Use for one or many items.",
+				"Mark one or many Supply Items bought or not bought (max 50).",
 			inputSchema: z.object({
 				itemIds: z.array(UuidSchema).min(1).max(50),
 				purchased: z.boolean().optional().default(true),
@@ -244,7 +269,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "sync_supply_from_selected_meals",
 			description:
-				"Rebuild the shopping list from this week's meal plan + Galley active selections (same as Supply → Update list). summary.newLines, summary.removedLines, and summary.changedLines are net shopping lines. Rewritten unchanged lines count as zero. summary.addedItems is a deprecated alias of newLines. Uses semantic matching vs pantry; may call Vectorize. Rate-limited separately from regular writes.",
+				"Rebuild the Live Supply List from this week's Manifest and the selected Galley Meals (Supply → Update list). summary.newLines, removedLines and changedLines count net lines.",
 			inputSchema: z.object({
 				unitMode: z.enum(["metric", "imperial"]).optional(),
 			}),
@@ -289,10 +314,18 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "complete_supply_list",
 			description:
-				"Dock purchased items from Live Supply into pantry inventory and remove them from the list. Each item merges into the Cargo line it came from, else a Cargo line with the same name; a similar name merges only when it is the same food in the same unit family (mass, volume or count), otherwise it becomes a new Cargo line. The reply lists each item with mergedInto {id, name} and matchedBy (linked_item, exact_name or similar_name), or created {id, name}. Saved lists cannot be docked — add items to Live first. Destructive — pass confirm:true.",
+				"Dock bought Supply Items from the Live list into Cargo and remove them from the list (all bought items, or only itemIds). Each item merges into its linked Cargo item, else a Cargo line with the same name, else the same food in the same unit family; otherwise a new Cargo line is created. Each item reports matchedBy (linked_item, exact_name, contained_name, similar_name, or null when created) and mergedInto or created {id, name}; new lines carry nutritionOutcome and nutritionWarnings when no nutrition was attached. Destructive: pass confirm:true.",
 			inputSchema: z.object({
 				confirm: z.boolean(),
 				listId: UuidSchema.optional(),
+				itemIds: z
+					.array(UuidSchema)
+					.min(1)
+					.max(200)
+					.optional()
+					.describe(
+						"Only dock these bought Supply Items; others stay on the list.",
+					),
 			}),
 			scopes: ["mcp:supply:write", "mcp:inventory:write"],
 			rateLimitCategory: "mcp_write",
@@ -346,18 +379,26 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 						userId: ctx.userId,
 						flagContext: resolveAgentFlagContext(env, ctx),
 					},
+					{ itemIds: a.itemIds },
 				);
-				return ok("complete_supply_list", result);
+				return ok("complete_supply_list", withDockNutritionHints(result));
 			},
 		}),
 		defineSharedTool({
 			name: "list_supply_lists",
 			description:
-				"List Live, Saved, Template, and Archived supply lists for this kitchen. Requires the supply list library flag.",
+				"Live, saved, template and archived Supply Lists in this kitchen.",
 			inputSchema: z.object({}),
 			scopes: ["mcp:read"],
 			rateLimitCategory: "mcp_list",
 			audit: false,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isFeatureEnabled(
+					e,
+					SUPPLY_MULTI_LISTS_FLAG,
+					resolveAgentFlagContext(e, e.__mcp),
+				),
 			handler: async (ctx) => {
 				const blocked = await requireSupplyLibrary(
 					env,
@@ -371,8 +412,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "create_supply_list",
-			description:
-				"Create a Saved or Template supply list. Requires the supply list library flag.",
+			description: "Create a saved or template Supply List.",
 			inputSchema: z.object({
 				name: z.string().min(1).max(100),
 				kind: z.enum(["saved", "template"]).optional(),
@@ -380,6 +420,13 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 			scopes: ["mcp:supply:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isFeatureEnabled(
+					e,
+					SUPPLY_MULTI_LISTS_FLAG,
+					resolveAgentFlagContext(e, e.__mcp),
+				),
 			handler: async (ctx, a) => {
 				const blocked = await requireSupplyLibrary(
 					env,
@@ -402,8 +449,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "duplicate_supply_list",
-			description:
-				"Duplicate a supply list into a Saved or Template copy. Requires the supply list library flag.",
+			description: "Copy a Supply List into a saved or template list.",
 			inputSchema: z.object({
 				listId: UuidSchema,
 				name: z.string().min(1).max(100).optional(),
@@ -412,6 +458,13 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 			scopes: ["mcp:supply:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isFeatureEnabled(
+					e,
+					SUPPLY_MULTI_LISTS_FLAG,
+					resolveAgentFlagContext(e, e.__mcp),
+				),
 			handler: async (ctx, a) => {
 				const blocked = await requireSupplyLibrary(
 					env,
@@ -436,13 +489,20 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "archive_supply_list",
 			description:
-				"Archive a Saved supply list. Live cannot be archived. Requires the supply list library flag.",
+				"Archive a saved Supply List. The Live list cannot be archived.",
 			inputSchema: z.object({
 				listId: UuidSchema,
 			}),
 			scopes: ["mcp:supply:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isFeatureEnabled(
+					e,
+					SUPPLY_MULTI_LISTS_FLAG,
+					resolveAgentFlagContext(e, e.__mcp),
+				),
 			handler: async (ctx, a) => {
 				const blocked = await requireSupplyLibrary(
 					env,
@@ -464,8 +524,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "transfer_supply_items",
-			description:
-				"Copy or move selected items between supply lists. Requires the supply list library flag.",
+			description: "Copy or move Supply Items between Supply Lists.",
 			inputSchema: z.object({
 				sourceListId: UuidSchema,
 				targetListId: UuidSchema,
@@ -475,6 +534,13 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 			scopes: ["mcp:supply:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isFeatureEnabled(
+					e,
+					SUPPLY_MULTI_LISTS_FLAG,
+					resolveAgentFlagContext(e, e.__mcp),
+				),
 			handler: async (ctx, a) => {
 				const blocked = await requireSupplyLibrary(
 					env,
@@ -499,7 +565,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "manage_supply_staples",
 			description:
-				"List, upsert, or delete kitchen staples used to seed Saved lists. Requires the supply list library flag.",
+				"List, add, update or delete kitchen staples used to seed saved Supply Lists.",
 			inputSchema: z.object({
 				action: z.enum(["list", "upsert", "delete"]),
 				stapleId: UuidSchema.optional(),
@@ -511,6 +577,13 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 			scopes: ["mcp:supply:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isFeatureEnabled(
+					e,
+					SUPPLY_MULTI_LISTS_FLAG,
+					resolveAgentFlagContext(e, e.__mcp),
+				),
 			handler: async (ctx, a): Promise<ToolEnvelope<unknown>> => {
 				const blocked = await requireSupplyLibrary(
 					env,
@@ -552,7 +625,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "save_receipt_as_supply_list",
 			description:
-				"Save reviewed receipt lines as a Saved supply list. Does not charge a second AI credit. Requires the supply list library flag.",
+				"Save reviewed receipt lines as a saved Supply List. No extra credit.",
 			inputSchema: z.object({
 				scanRequestId: z.string().min(1),
 				name: z.string().min(1).max(100),
@@ -570,6 +643,13 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 			scopes: ["mcp:supply:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isFeatureEnabled(
+					e,
+					SUPPLY_MULTI_LISTS_FLAG,
+					resolveAgentFlagContext(e, e.__mcp),
+				),
 			handler: async (ctx, a) => {
 				const blocked = await requireSupplyLibrary(
 					env,

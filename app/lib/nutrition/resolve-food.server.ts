@@ -20,9 +20,9 @@ import {
 	type FoodMatchCandidate,
 	fragileHeadForPrimaryPrefix,
 	mergeFoodMatchCandidates,
-	normalizeFoodMatchScore,
 	pickBestFoodMatch,
 	primaryPrefixLikePatterns,
+	rankFoodSearchCandidates,
 	scoreFoodMatch,
 } from "./rank-food-match";
 import type {
@@ -482,11 +482,12 @@ export async function searchFoodCandidates(
 	if (!normalized) return [];
 	const fetched = await fetchFtsCandidates(db, normalized);
 	if (!fetched.ok) return [];
-	const scored = fetched.candidates
-		.map((c) => ({ ...c, score: scoreFoodMatch(normalized, c.description) }))
-		.filter((c) => c.score >= FOOD_MATCH_ACCEPT_THRESHOLD)
-		.sort((a, b) => b.score - a.score || a.fdcId - b.fdcId)
-		.slice(0, limit * 3);
+	const scored = rankFoodSearchCandidates(
+		normalized,
+		fetched.candidates
+			.map((c) => ({ ...c, score: scoreFoodMatch(normalized, c.description) }))
+			.filter((c) => c.score >= FOOD_MATCH_ACCEPT_THRESHOLD),
+	).slice(0, limit * 3);
 	if (scored.length === 0) return [];
 	const placeholders = scored.map(() => "?").join(", ");
 	let rows: Array<FoodNutrientRow> = [];
@@ -508,21 +509,30 @@ export async function searchFoodCandidates(
 		return [];
 	}
 	const byId = new Map(rows.map((r) => [r.fdc_id, r]));
-	return scored
-		.flatMap((c) => {
+	// Re-rank with the stored data type, which breaks ties (Chef 1.12.0 item 7).
+	return rankFoodSearchCandidates(
+		normalized,
+		scored.flatMap((c) => {
 			const row = byId.get(c.fdcId);
 			if (!row) return [];
 			return [
 				{
 					fdcId: c.fdcId,
 					description: row.description,
-					dataType: row.data_type,
-					matchScore:
-						Math.round(normalizeFoodMatchScore(c.score) * 1000) / 1000,
-					per100g: rowToNutrients(row),
+					dataType: row.data_type ?? undefined,
+					score: c.score,
+					row,
 				},
 			];
-		})
+		}),
+	)
+		.map((c) => ({
+			fdcId: c.fdcId,
+			description: c.description,
+			dataType: c.row.data_type,
+			matchScore: c.matchScore,
+			per100g: rowToNutrients(c.row),
+		}))
 		.filter((candidate) => hasAnyCoreNutrient(candidate.per100g))
 		.slice(0, limit);
 }

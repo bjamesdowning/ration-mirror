@@ -173,3 +173,79 @@ export async function upsertOrgMatchDecision(
 			},
 		});
 }
+
+/** A USDA pick a person made with set_nutrition_match (Chef 1.12.0 item 11). */
+export type UserMatchDecision = {
+	normalizedName: string;
+	fdcId: number | null;
+	description: string | null;
+	updatedAt: Date;
+};
+
+/** The person-made picks in a kitchen, A-Z by name. Cached engine rows are left out. */
+export async function listUserMatchDecisions(
+	env: Env,
+	organizationId: string,
+): Promise<UserMatchDecision[]> {
+	const db = drizzle(env.DB, { schema });
+	const rows = await db
+		.select({
+			normalizedName: schema.ingredientNutritionMatch.normalizedName,
+			fdcId: schema.ingredientNutritionMatch.fdcId,
+			description: schema.ingredientNutritionMatch.description,
+			updatedAt: schema.ingredientNutritionMatch.updatedAt,
+		})
+		.from(schema.ingredientNutritionMatch)
+		.where(
+			and(
+				eq(schema.ingredientNutritionMatch.organizationId, organizationId),
+				eq(schema.ingredientNutritionMatch.decisionSource, "user"),
+			),
+		);
+	return rows.sort((a, b) =>
+		a.normalizedName < b.normalizedName
+			? -1
+			: a.normalizedName > b.normalizedName
+				? 1
+				: 0,
+	);
+}
+
+/** Forget a person-made pick. Returns whether one was removed. */
+export async function clearUserMatchDecision(
+	env: Env,
+	organizationId: string,
+	normalizedName: string,
+): Promise<boolean> {
+	const db = drizzle(env.DB, { schema });
+	const removed = await db
+		.delete(schema.ingredientNutritionMatch)
+		.where(
+			and(
+				eq(schema.ingredientNutritionMatch.organizationId, organizationId),
+				eq(schema.ingredientNutritionMatch.normalizedName, normalizedName),
+				eq(schema.ingredientNutritionMatch.decisionSource, "user"),
+			),
+		)
+		.returning({ id: schema.ingredientNutritionMatch.id });
+	return removed.length > 0;
+}
+
+/**
+ * After Cargo is deleted, drop person-made picks for names no Cargo line in
+ * the kitchen still has (Chef 1.12.0 item 11: picks outlived their items).
+ * `remainingNames` are the normalized names of the kitchen's Cargo now.
+ */
+export async function pruneUserMatchDecisions(
+	env: Env,
+	organizationId: string,
+	deletedNames: readonly string[],
+	remainingNames: ReadonlySet<string>,
+): Promise<number> {
+	let removed = 0;
+	for (const name of new Set(deletedNames)) {
+		if (!name || remainingNames.has(name)) continue;
+		if (await clearUserMatchDecision(env, organizationId, name)) removed++;
+	}
+	return removed;
+}

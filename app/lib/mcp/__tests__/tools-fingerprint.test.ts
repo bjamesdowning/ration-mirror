@@ -43,6 +43,26 @@ describe("tools/list freshness", () => {
 		expect(await fingerprintToolsList(tools)).toBe(first);
 	});
 
+	it("builds without code generation from strings (Workers)", async () => {
+		// workerd refuses `new Function`, which Ajv uses to compile the output
+		// schemas a default MCP Client validates. The fingerprint must not
+		// depend on it: on 1.12.0's first CI run it came back null.
+		const original = globalThis.Function;
+		globalThis.Function = new Proxy(original, {
+			construct() {
+				throw new EvalError("Code generation from strings disallowed");
+			},
+			apply() {
+				throw new EvalError("Code generation from strings disallowed");
+			},
+		});
+		try {
+			expect(await toolsListFingerprintForEnv(env)).toMatch(/^[0-9a-f]{16}$/);
+		} finally {
+			globalThis.Function = original;
+		}
+	});
+
 	it("changes when a schema or description changes, not when order does", async () => {
 		const tools = await listToolsForEnv(env);
 		const base = await fingerprintToolsList(tools);

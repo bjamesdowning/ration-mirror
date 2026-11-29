@@ -11,6 +11,10 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type {
+	JsonSchemaValidator,
+	jsonSchemaValidator,
+} from "@modelcontextprotocol/sdk/validation/types.js";
 import type { McpToolContext } from "./auth";
 import { registerTools } from "./tools";
 
@@ -56,6 +60,16 @@ export async function fingerprintToolsList(
 		.join("");
 }
 
+const PASS_THROUGH_VALIDATOR: jsonSchemaValidator = {
+	getValidator<T>(): JsonSchemaValidator<T> {
+		return (input) => ({
+			valid: true,
+			data: input as T,
+			errorMessage: undefined,
+		});
+	},
+};
+
 /** The tools/list reply this env would get, read through a real MCP client. */
 export async function listToolsForEnv(
 	env: Cloudflare.Env & { __mcp: McpToolContext },
@@ -64,7 +78,13 @@ export async function listToolsForEnv(
 	await registerTools(server, env);
 	const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
 	await server.connect(serverSide);
-	const client = new Client({ name: "ration-fingerprint", version: "0" });
+	// The default validator compiles output schemas with Ajv (`new Function`),
+	// which workerd refuses. The fingerprint only reads the list, so it skips
+	// validation.
+	const client = new Client(
+		{ name: "ration-fingerprint", version: "0" },
+		{ jsonSchemaValidator: PASS_THROUGH_VALIDATOR },
+	);
 	try {
 		await client.connect(clientSide);
 		const { tools } = await client.listTools();
@@ -94,9 +114,18 @@ let anonymousFingerprint: Promise<string | null> | null = null;
 export function anonymousToolsListFingerprint(
 	env: Cloudflare.Env,
 ): Promise<string | null> {
-	anonymousFingerprint ??= toolsListFingerprintForEnv({
-		...env,
-		__mcp: {} as McpToolContext,
-	});
+	if (!anonymousFingerprint) {
+		const pending = toolsListFingerprintForEnv({
+			...env,
+			__mcp: {} as McpToolContext,
+		});
+		anonymousFingerprint = pending;
+		// Do not keep a failure for the life of the isolate.
+		void pending.then((value) => {
+			if (value == null && anonymousFingerprint === pending) {
+				anonymousFingerprint = null;
+			}
+		});
+	}
 	return anonymousFingerprint;
 }

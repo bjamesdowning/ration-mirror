@@ -14,6 +14,42 @@ import type {
 	NutritionSource,
 } from "./types";
 
+/** Nutrients Cargo may leave unknown (null). The four core macros are required. */
+const OPTIONAL_NUTRIENT_KEYS = [
+	"fiberG",
+	"sugarG",
+	"satFatG",
+	"sodiumMg",
+	"saltG",
+] as const;
+
+type OptionalNutrientKey = (typeof OPTIONAL_NUTRIENT_KEYS)[number];
+
+function markKnownOptionals(
+	known: Set<OptionalNutrientKey>,
+	values: NutrientValues,
+): void {
+	for (const key of OPTIONAL_NUTRIENT_KEYS) {
+		const value = values[key];
+		if (typeof value === "number" && Number.isFinite(value)) known.add(key);
+	}
+}
+
+/**
+ * An optional nutrient that no contributing Ingredient knows stays null
+ * (unknown) at Meal level, as it is on Cargo, instead of summing to 0.
+ */
+function withUnknownOptionals(
+	values: NutrientValues,
+	known: ReadonlySet<OptionalNutrientKey>,
+): NutrientValues {
+	const out = { ...values };
+	for (const key of OPTIONAL_NUTRIENT_KEYS) {
+		if (!known.has(key)) out[key] = null;
+	}
+	return out;
+}
+
 export type MealNutritionIngredientInput = {
 	name: string;
 	quantity: number | null;
@@ -42,6 +78,10 @@ export type MealNutritionIngredientInput = {
  * with known grams count against coverage. When every matched contribution is
  * direct (no mass), coverage is 1.
  *
+ * Optional nutrients (fibre, sugar, saturated fat, sodium, salt) that no
+ * contributing Ingredient knows are null (unknown), not 0, matching Cargo.
+ * When some contributors know one, the known values are summed.
+ *
  * `recipeMassG` is the sum of convertible grams only when every contributing
  * line has a gram weight. A direct contribution with no grams makes the total
  * partial, so `recipeMassG` is null and Eat-by-grams stays off.
@@ -55,6 +95,7 @@ export function computeMealNutrition(
 	let directMatched = 0;
 	let masslessContribution = false;
 	let total = zeroNutrientAccumulator();
+	const knownOptionals = new Set<OptionalNutrientKey>();
 	const attributions: NutrientAttribution[] = [];
 
 	for (let i = 0; i < ingredients.length; i++) {
@@ -75,6 +116,7 @@ export function computeMealNutrition(
 			}
 
 			matchedGrams += grams;
+			markKnownOptionals(knownOptionals, ing.nutrientsPer100g);
 			const contribution = scaleNutrientsPer100g(ing.nutrientsPer100g, grams);
 			total = addNutrients(total, contribution);
 			attributions.push({
@@ -92,6 +134,7 @@ export function computeMealNutrition(
 		if (direct) {
 			directMatched += 1;
 			masslessContribution = true;
+			markKnownOptionals(knownOptionals, direct);
 			total = addNutrients(total, direct);
 			attributions.push({
 				ingredientIndex: i,
@@ -108,7 +151,10 @@ export function computeMealNutrition(
 		totalGrams > 0 ? matchedGrams / totalGrams : directMatched > 0 ? 1 : 0;
 
 	return {
-		perServing: nutrientsPerServingFromTotal(total, servings),
+		perServing: withUnknownOptionals(
+			nutrientsPerServingFromTotal(total, servings),
+			knownOptionals,
+		),
 		coverage,
 		attributions: attributions.map((a) => ({
 			...a,

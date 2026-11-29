@@ -454,9 +454,22 @@ export type FoodSearchCandidate = {
 	per100g: NullableNutrientValues;
 };
 
+/** True when USDA lists at least one of the four core macros for the food. */
+export function hasAnyCoreNutrient(per100g: NullableNutrientValues): boolean {
+	return [
+		per100g.energyKcal,
+		per100g.proteinG,
+		per100g.fatG,
+		per100g.carbG,
+	].some((value) => typeof value === "number" && Number.isFinite(value));
+}
+
 /**
  * Ranked USDA candidates for a food name (read-only: no ledger, no cache
  * writes). Used by search_foods so a person can pick the right food.
+ * Foods with no core macro at all are left out: picking one would set no
+ * nutrition (1.11.49 live-check gap 5). More rows are read than `limit` so
+ * dropping them does not shorten the list.
  */
 export async function searchFoodCandidates(
 	env: Env,
@@ -473,7 +486,7 @@ export async function searchFoodCandidates(
 		.map((c) => ({ ...c, score: scoreFoodMatch(normalized, c.description) }))
 		.filter((c) => c.score >= FOOD_MATCH_ACCEPT_THRESHOLD)
 		.sort((a, b) => b.score - a.score || a.fdcId - b.fdcId)
-		.slice(0, limit);
+		.slice(0, limit * 3);
 	if (scored.length === 0) return [];
 	const placeholders = scored.map(() => "?").join(", ");
 	let rows: Array<FoodNutrientRow> = [];
@@ -495,19 +508,23 @@ export async function searchFoodCandidates(
 		return [];
 	}
 	const byId = new Map(rows.map((r) => [r.fdc_id, r]));
-	return scored.flatMap((c) => {
-		const row = byId.get(c.fdcId);
-		if (!row) return [];
-		return [
-			{
-				fdcId: c.fdcId,
-				description: row.description,
-				dataType: row.data_type,
-				matchScore: Math.round(normalizeFoodMatchScore(c.score) * 1000) / 1000,
-				per100g: rowToNutrients(row),
-			},
-		];
-	});
+	return scored
+		.flatMap((c) => {
+			const row = byId.get(c.fdcId);
+			if (!row) return [];
+			return [
+				{
+					fdcId: c.fdcId,
+					description: row.description,
+					dataType: row.data_type,
+					matchScore:
+						Math.round(normalizeFoodMatchScore(c.score) * 1000) / 1000,
+					per100g: rowToNutrients(row),
+				},
+			];
+		})
+		.filter((candidate) => hasAnyCoreNutrient(candidate.per100g))
+		.slice(0, limit);
 }
 
 /** Hydrate a USDA food a person picked (set_nutrition_match). */

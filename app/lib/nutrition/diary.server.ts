@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "~/db/schema";
 import { CapacityExceededError, checkCapacity } from "~/lib/capacity.server";
@@ -93,6 +93,13 @@ export type DiaryKitchenOffer = { cargo: true; galley: true };
 export type DiaryLogResult = {
 	operationId: string;
 	intakeId: string;
+	/**
+	 * Stable id of the Fuel entry (#20): the same across edits, while
+	 * `intakeId` names the current version. Update and void accept either.
+	 */
+	fuelEntryId: string;
+	/** Edits only: the version this edit replaced. */
+	replacedIntakeId?: string;
 	replayed: boolean;
 	credits: number;
 	kitchenOffer: DiaryKitchenOffer;
@@ -103,6 +110,7 @@ export type DiaryLogResult = {
 export type DiaryVoidResult = {
 	operationId: string;
 	intakeId: string;
+	fuelEntryId: string;
 	replayed: boolean;
 	voided: true;
 };
@@ -110,6 +118,7 @@ export type DiaryVoidResult = {
 export type DiaryKitchenSaveResult = {
 	operationId: string;
 	intakeId: string;
+	fuelEntryId?: string;
 	target: "cargo" | "meal";
 	kitchenItemId: string;
 	replayed: boolean;
@@ -328,6 +337,100 @@ async function loadOwned(
 	return row ?? null;
 }
 
+/** Stable Fuel entry id (#20): the Health sync id edits carry forward. */
+export function fuelEntryIdOf(row: {
+	id: string;
+	healthSyncId?: string | null;
+}): string {
+	return row.healthSyncId ?? row.id;
+}
+
+/**
+ * fuelEntryId for each of the caller's intake rows (#20), for reads that only
+ * carry the row id. Rows that are not the caller's are left out.
+ */
+export async function fuelEntryIdsForIntakes(
+	env: Env,
+	userId: string,
+	intakeIds: readonly string[],
+): Promise<Map<string, string>> {
+	const out = new Map<string, string>();
+	const ids = [...new Set(intakeIds)];
+	const db = drizzle(env.DB, { schema });
+	for (let i = 0; i < ids.length; i += 90) {
+		const rows = await db
+			.select({
+				id: schema.nutritionIntake.id,
+				healthSyncId: schema.nutritionIntake.healthSyncId,
+			})
+			.from(schema.nutritionIntake)
+			.where(
+				and(
+					eq(schema.nutritionIntake.userId, userId),
+					inArray(schema.nutritionIntake.id, ids.slice(i, i + 90)),
+				),
+			);
+		for (const row of rows) out.set(row.id, fuelEntryIdOf(row));
+	}
+	return out;
+}
+
+/** Oldest row of a Fuel entry, for a fuelEntryId that is not a row id. */
+async function loadFirstBySyncId(
+	db: Db,
+	userId: string,
+	fuelEntryId: string,
+): Promise<IntakeRow | null> {
+	const [row] = await db
+		.select()
+		.from(schema.nutritionIntake)
+		.where(
+			and(
+				eq(schema.nutritionIntake.userId, userId),
+				eq(schema.nutritionIntake.healthSyncId, fuelEntryId),
+			),
+		)
+		.orderBy(asc(schema.nutritionIntake.createdAt))
+		.limit(1);
+	return row ?? null;
+}
+
+/** The live (not voided) version of a Fuel entry, if any. */
+async function loadActiveBySyncId(
+	db: Db,
+	userId: string,
+	fuelEntryId: string,
+): Promise<IntakeRow | null> {
+	const [row] = await db
+		.select()
+		.from(schema.nutritionIntake)
+		.where(
+			and(
+				eq(schema.nutritionIntake.userId, userId),
+				eq(schema.nutritionIntake.healthSyncId, fuelEntryId),
+				isNull(schema.nutritionIntake.voidedAt),
+			),
+		)
+		.orderBy(desc(schema.nutritionIntake.createdAt))
+		.limit(1);
+	return row ?? null;
+}
+
+/**
+ * Row for an id a caller sent (#20): a row id, else (with `followEdits`) the
+ * first row of the Fuel entry with that fuelEntryId.
+ */
+async function loadOwnedOrEntry(
+	db: Db,
+	userId: string,
+	id: string,
+	followEdits: boolean,
+): Promise<IntakeRow | null> {
+	const row = await loadOwned(db, userId, id);
+	if (row || !followEdits) return row;
+	return loadFirstBySyncId(db, userId, id);
+}
+
 async function loadByIdempotency(
 	db: Db,
 	userId: string,
@@ -494,12 +597,13 @@ async function markOperationFailed(db: Db, operationId: string): Promise<void> {
 
 function logResult(
 	operationId: string,
-	row: { id: string; manifestDate: string },
+	row: { id: string; manifestDate: string; healthSyncId?: string | null },
 	replayed: boolean,
 ): DiaryLogResult {
 	return {
 		operationId,
 		intakeId: row.id,
+		fuelEntryId: fuelEntryIdOf(row),
 		replayed,
 		credits: DIARY_TYPED_LOG_CREDITS,
 		kitchenOffer: KITCHEN_OFFER,
@@ -843,7 +947,8 @@ export async function logDiaryFood(
 		notes,
 		now,
 		replacesIntakeId: null,
-		healthSyncId: crypto.randomUUID(),
+		// #20: the first row's id is the Fuel entry's stable id.
+		healthSyncId: intakeId,
 		healthSyncVersion: 1,
 		savedFoodId: materialized.savedFoodId,
 		barcode: materialized.barcode,
@@ -912,6 +1017,12 @@ export async function updateDiaryFood(
 	flags: NutritionFlagContext,
 	intakeId: string,
 	input: DiaryFoodWrite & { now?: Date },
+	/**
+	 * #20 (MCP and Copilot): `intakeId` may be a fuelEntryId or an older
+	 * version's id; the edit applies to the live version. Off keeps the
+	 * strict id check other clients rely on.
+	 */
+	options: { followEdits?: boolean } = {},
 ): Promise<DiaryLogResult> {
 	const prepared = await prepareWrite(
 		env,
@@ -921,7 +1032,13 @@ export async function updateDiaryFood(
 	);
 	const { db, intakeConsent, notesEnabled, metadata } = prepared;
 	const now = input.now ?? new Date();
-	const current = await loadOwned(db, principal.userId, intakeId);
+	const followEdits = options.followEdits === true;
+	let current = await loadOwnedOrEntry(
+		db,
+		principal.userId,
+		intakeId,
+		followEdits,
+	);
 	// A completed edit voids `current`, so a replay of that edit finds it
 	// voided. Check the operation key before refusing a voided row.
 	if (!current) throw new DiaryFoodNotFoundError();
@@ -968,7 +1085,7 @@ export async function updateDiaryFood(
 		now,
 	);
 	const food = materialized.food;
-	const notes = resolveIntakeNotesForWrite({
+	let notes = resolveIntakeNotesForWrite({
 		notesEnabled,
 		requestedNotes: food.requestedNotes,
 		priorNotes: current.notes,
@@ -988,7 +1105,19 @@ export async function updateDiaryFood(
 		if (!row) throw new DiaryFoodNotFoundError();
 		return logResult(existing.id, row, true);
 	}
-	if (current.voidedAt) throw new DiaryFoodNotFoundError();
+	if (current.voidedAt) {
+		// #20: an older version was edited since; follow to the live one.
+		const live = followEdits
+			? await loadActiveBySyncId(db, principal.userId, fuelEntryIdOf(current))
+			: null;
+		if (!live) throw new DiaryFoodNotFoundError();
+		current = live;
+		notes = resolveIntakeNotesForWrite({
+			notesEnabled,
+			requestedNotes: food.requestedNotes,
+			priorNotes: current.notes,
+		});
+	}
 
 	const nutrientsChanged =
 		current.energyKcal !== food.energyKcal ||
@@ -1058,8 +1187,9 @@ export async function updateDiaryFood(
 		notes,
 		now,
 		replacesIntakeId: current.id,
-		// A row logged before Health ids existed gets a fresh id at version 1.
-		healthSyncId: current.healthSyncId ?? crypto.randomUUID(),
+		// A row logged before Health ids existed takes its own id at version 1,
+		// so its fuelEntryId (#20) stays the id callers already hold.
+		healthSyncId: fuelEntryIdOf(current),
 		healthSyncVersion:
 			current.healthSyncId == null
 				? 1
@@ -1143,11 +1273,18 @@ export async function updateDiaryFood(
 	if (reservedMove && current.fuelDate && current.fuelDate !== reservedMove) {
 		await releaseFuelSlot(env.DB, principal.userId, current.fuelDate);
 	}
-	return logResult(
-		operationId,
-		{ id: nextId, manifestDate: row.manifestDate },
-		false,
-	);
+	return {
+		...logResult(
+			operationId,
+			{
+				id: nextId,
+				manifestDate: row.manifestDate,
+				healthSyncId: row.healthSyncId,
+			},
+			false,
+		),
+		replacedIntakeId: current.id,
+	};
 }
 
 export async function voidDiaryFood(
@@ -1156,6 +1293,8 @@ export async function voidDiaryFood(
 	flags: NutritionFlagContext,
 	intakeId: string,
 	input: { confirm: boolean; operationKey: string; now?: Date },
+	/** #20: see updateDiaryFood. Voids the live version of the Fuel entry. */
+	options: { followEdits?: boolean } = {},
 ): Promise<DiaryVoidResult> {
 	if (!input.confirm) throw new DiaryConfirmationRequiredError();
 	const prepared = await prepareWrite(
@@ -1172,16 +1311,37 @@ export async function voidDiaryFood(
 		confirm: true,
 	});
 	const existing = await loadOperation(db, principal, input.operationKey);
+	const followEdits = options.followEdits === true;
 	if (existing) {
 		assertReplay(existing, requestHash, "void_diary_food");
+		const storedId =
+			typeof existing.resultJson?.intakeId === "string"
+				? existing.resultJson.intakeId
+				: intakeId;
+		const stored = await loadOwned(db, principal.userId, storedId);
 		return {
 			operationId: existing.id,
-			intakeId,
+			intakeId: storedId,
+			fuelEntryId: stored ? fuelEntryIdOf(stored) : storedId,
 			replayed: true,
 			voided: true,
 		};
 	}
-	const current = await loadOwned(db, principal.userId, intakeId);
+	let current = await loadOwnedOrEntry(
+		db,
+		principal.userId,
+		intakeId,
+		followEdits,
+	);
+	if (current?.voidedAt && followEdits) {
+		// #20: an older version that an edit replaced; void the live one.
+		const live = await loadActiveBySyncId(
+			db,
+			principal.userId,
+			fuelEntryIdOf(current),
+		);
+		if (live) current = live;
+	}
 	const alreadyVoided = Boolean(current?.voidedAt);
 	const replaySecond =
 		secondVoidDecision(
@@ -1192,7 +1352,8 @@ export async function voidDiaryFood(
 		if (replaySecond && current) {
 			return {
 				operationId: crypto.randomUUID(),
-				intakeId,
+				intakeId: current.id,
+				fuelEntryId: fuelEntryIdOf(current),
 				replayed: true,
 				voided: true,
 			};
@@ -1248,7 +1409,7 @@ export async function voidDiaryFood(
 					completedAt: now,
 					resultJson: {
 						summaryGeneratedAt: now.toISOString(),
-						intakeId,
+						intakeId: current.id,
 						credits: 0,
 					},
 				})
@@ -1277,7 +1438,13 @@ export async function voidDiaryFood(
 		await markOperationFailed(db, operationId);
 		throw error;
 	}
-	return { operationId, intakeId, replayed: false, voided: true };
+	return {
+		operationId,
+		intakeId: current.id,
+		fuelEntryId: fuelEntryIdOf(current),
+		replayed: false,
+		voided: true,
+	};
 }
 
 export async function saveDiaryFoodToKitchen(
@@ -1433,6 +1600,7 @@ export async function saveDiaryFoodToKitchen(
 	return {
 		operationId,
 		intakeId,
+		fuelEntryId: fuelEntryIdOf(unchanged),
 		target: input.target,
 		kitchenItemId,
 		replayed: false,

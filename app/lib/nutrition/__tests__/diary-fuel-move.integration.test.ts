@@ -16,8 +16,10 @@ import { createSqliteD1 } from "~/test/helpers/sqlite-d1";
 import { getNutritionConsentStatement } from "../consent-policy";
 import {
 	DiaryFoodNotFoundError,
+	fuelEntryIdsForIntakes,
 	logDiaryFood,
 	updateDiaryFood,
+	voidDiaryFood,
 } from "../diary.server";
 import { FuelDailyLimitError, FuelDateImmutableError } from "../fuel-errors";
 import type { NutritionPrincipal } from "../service.server";
@@ -290,5 +292,109 @@ describe("updateDiaryFood moves a Fuel entry to another day", () => {
 				now: NOW,
 			}),
 		).rejects.toBeInstanceOf(FuelDateImmutableError);
+	});
+});
+
+/** #20: agents kept the first intakeId, which every edit replaced. */
+describe("stable fuelEntryId (#20)", () => {
+	it("keeps one fuelEntryId across edits and lets an old id follow to the live version", async () => {
+		const { env, sqlite } = await setup();
+		const logged = await logDiaryFood(env, principal(), flags, {
+			...food("2026-11-25"),
+			now: NOW,
+		});
+		expect(logged.fuelEntryId).toBe(logged.intakeId);
+
+		const first = await updateDiaryFood(
+			env,
+			principal(),
+			flags,
+			logged.fuelEntryId,
+			{ ...food("2026-11-25"), now: NOW },
+			{ followEdits: true },
+		);
+		expect(first.fuelEntryId).toBe(logged.fuelEntryId);
+		expect(first.replacedIntakeId).toBe(logged.intakeId);
+
+		// The original id is voided now; with followEdits it edits the live row.
+		const second = await updateDiaryFood(
+			env,
+			principal(),
+			flags,
+			logged.intakeId,
+			{ ...food("2026-11-25"), now: NOW },
+			{ followEdits: true },
+		);
+		expect(second.fuelEntryId).toBe(logged.fuelEntryId);
+		expect(second.replacedIntakeId).toBe(first.intakeId);
+		expect(intake(sqlite, second.intakeId).replaces_intake_id).toBe(
+			first.intakeId,
+		);
+
+		const ids = await fuelEntryIdsForIntakes(env, USER, [second.intakeId]);
+		expect(ids.get(second.intakeId)).toBe(logged.fuelEntryId);
+
+		const voided = await voidDiaryFood(
+			env,
+			principal(),
+			flags,
+			logged.fuelEntryId,
+			{ confirm: true, operationKey: key(), now: NOW },
+			{ followEdits: true },
+		);
+		expect(voided).toMatchObject({
+			intakeId: second.intakeId,
+			fuelEntryId: logged.fuelEntryId,
+			voided: true,
+			replayed: false,
+		});
+		expect(intake(sqlite, second.intakeId).voided_at).not.toBeNull();
+		const live = sqlite
+			.prepare(
+				"SELECT count(*) AS n FROM nutrition_intake WHERE user_id = ? AND voided_at IS NULL",
+			)
+			.get(USER) as { n: number };
+		expect(live.n).toBe(0);
+	});
+
+	it("gives a row logged before Health ids its own id as fuelEntryId", async () => {
+		const { env, sqlite } = await setup();
+		const logged = await logDiaryFood(env, principal(), flags, {
+			...food("2026-11-25"),
+			now: NOW,
+		});
+		sqlite
+			.prepare("UPDATE nutrition_intake SET health_sync_id = NULL WHERE id = ?")
+			.run(logged.intakeId);
+		const edited = await updateDiaryFood(
+			env,
+			principal(),
+			flags,
+			logged.intakeId,
+			{ ...food("2026-11-25"), now: NOW },
+			{ followEdits: true },
+		);
+		expect(edited.fuelEntryId).toBe(logged.intakeId);
+		expect(intake(sqlite, edited.intakeId).health_sync_id).toBe(
+			logged.intakeId,
+		);
+	});
+
+	it("does not follow edits for another person's entry", async () => {
+		const { env } = await setup();
+		const theirs = await logDiaryFood(env, principal(OTHER_USER), flags, {
+			...food("2026-11-25"),
+			now: NOW,
+		});
+		await expect(
+			updateDiaryFood(
+				env,
+				principal(),
+				flags,
+				theirs.fuelEntryId,
+				{ ...food("2026-11-25"), now: NOW },
+				{ followEdits: true },
+			),
+		).rejects.toBeInstanceOf(DiaryFoodNotFoundError);
 	});
 });

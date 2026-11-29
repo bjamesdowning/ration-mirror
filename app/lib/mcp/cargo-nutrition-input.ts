@@ -26,7 +26,11 @@ export const MCP_NUTRITION_OPTIONAL_FIELDS = [
 	"saltG",
 ] as const;
 
-/** Accepted alias → canonical field. */
+/**
+ * Accepted alias → stored field. Carbohydrate is published as `carbsG`, the
+ * name every reply uses (Chef 1.12.0 item 9, #20); it is stored as `carbG`,
+ * and a caller's `carbG` is still accepted as an alias.
+ */
 export const MCP_NUTRITION_ALIASES: Readonly<Record<string, string>> = {
 	calories: "energyKcal",
 	protein: "proteinG",
@@ -34,6 +38,15 @@ export const MCP_NUTRITION_ALIASES: Readonly<Record<string, string>> = {
 	carbs: "carbG",
 	carbsG: "carbG",
 };
+
+/** Published name for a stored nutrient field (`carbG` → `carbsG`). */
+export function publishedNutrientField(field: string): string {
+	return field === "carbG" ? "carbsG" : field;
+}
+
+/** Published names of the required fields, for messages. */
+export const MCP_NUTRITION_REQUIRED_PUBLISHED =
+	MCP_NUTRITION_REQUIRED_FIELDS.map(publishedNutrientField);
 
 /** Legacy override keys that are accepted and ignored (the server sets them). */
 const IGNORED_KEYS = new Set([
@@ -96,11 +109,15 @@ function parseNutrientFields(
 ): NutrientFieldsResult {
 	const values = { ...input };
 	const aliasesUsed: string[] = [];
+	// `carbG` is the stored key but no longer the published one.
+	if (values.carbG !== undefined && values.carbsG === undefined) {
+		aliasesUsed.push("carbG");
+	}
 	for (const [alias, canonical] of Object.entries(MCP_NUTRITION_ALIASES)) {
 		if (!(alias in values)) continue;
 		if (values[canonical] === undefined) {
 			values[canonical] = values[alias];
-			aliasesUsed.push(alias);
+			if (alias !== "carbsG") aliasesUsed.push(alias);
 		}
 		delete values[alias];
 	}
@@ -115,7 +132,7 @@ function parseNutrientFields(
 			return {
 				kind: "invalid",
 				field: `${prefix}.${key}`,
-				message: `Unknown nutrition field "${key}". Use ${[...allowed].join(", ")} (${basis}).`,
+				message: `Unknown nutrition field "${key}". Use ${[...allowed].map(publishedNutrientField).join(", ")} (${basis}).`,
 			};
 		}
 	}
@@ -123,23 +140,24 @@ function parseNutrientFields(
 	const out: Record<string, number | null> = {};
 	for (const field of MCP_NUTRITION_REQUIRED_FIELDS) {
 		const value = values[field];
+		const name = publishedNutrientField(field);
 		if (value === undefined || value === null) {
 			return {
 				kind: "invalid",
-				field: `${prefix}.${field}`,
-				message: `${prefix}.${field} is required (${basis}). Send ${MCP_NUTRITION_REQUIRED_FIELDS.join(", ")}.`,
+				field: `${prefix}.${name}`,
+				message: `${prefix}.${name} is required (${basis}). Send ${MCP_NUTRITION_REQUIRED_PUBLISHED.join(", ")}.`,
 			};
 		}
-		const quoted = quotedNumberMessage(`${prefix}.${field}`, value);
+		const quoted = quotedNumberMessage(`${prefix}.${name}`, value);
 		if (quoted) {
-			return { kind: "invalid", field: `${prefix}.${field}`, message: quoted };
+			return { kind: "invalid", field: `${prefix}.${name}`, message: quoted };
 		}
 		const n = toNumber(value);
 		if (n === undefined || !Number.isFinite(n) || n < 0 || n > MAX_NUTRIENT) {
 			return {
 				kind: "invalid",
-				field: `${prefix}.${field}`,
-				message: `${prefix}.${field} must be a number from 0 to ${MAX_NUTRIENT} (${basis}).`,
+				field: `${prefix}.${name}`,
+				message: `${prefix}.${name} must be a number from 0 to ${MAX_NUTRIENT} (${basis}).`,
 			};
 		}
 		out[field] = n;
@@ -191,7 +209,7 @@ export function parseMcpCargoNutrition(raw: unknown): McpNutritionParse {
 	if ("perServing" in input) {
 		return invalid(
 			"nutrition.perServing",
-			"perServing is not accepted. Send per-100 g values (energyKcal, proteinG, fatG, carbG per 100 g or 100 ml) and, for items counted in units, gramsPerUnit.",
+			"perServing is not accepted. Send per-100 g values (energyKcal, proteinG, fatG, carbsG per 100 g or 100 ml) and, for items counted in units, gramsPerUnit.",
 		);
 	}
 
@@ -303,27 +321,25 @@ export const McpCargoNutritionField = z.preprocess(
 			: { [PARSED_KEY]: parseMcpCargoNutrition(value) },
 	z
 		.looseObject({
-			energyKcal: nutrient("Required. Energy in kcal per 100 g (or 100 ml)."),
-			proteinG: nutrient("Required. Protein in g per 100 g."),
-			fatG: nutrient("Required. Fat in g per 100 g."),
-			carbG: nutrient(
-				"Required. Carbohydrate in g per 100 g (carbsG is accepted).",
-			),
-			fiberG: nutrient("Optional fibre in g per 100 g; omit when unknown."),
-			sugarG: nutrient("Optional sugar in g per 100 g; omit when unknown."),
-			satFatG: nutrient(
-				"Optional saturated fat in g per 100 g; omit when unknown.",
-			),
-			sodiumMg: nutrient("Optional sodium in mg per 100 g; omit when unknown."),
-			saltG: nutrient("Optional salt in g per 100 g; omit when unknown."),
-			gramsPerUnit: nutrient(
-				"Optional grams in one counted unit (unit, piece, can, pack). Ignored for g/ml packages.",
-			),
+			energyKcal: nutrient("Required. kcal per 100 g."),
+			proteinG: nutrient("Required. g per 100 g."),
+			fatG: nutrient("Required. g per 100 g."),
+			carbsG: nutrient("Required. g per 100 g (carbG accepted)."),
+			fiberG: z.number(),
+			sugarG: z.number(),
+			satFatG: z.number(),
+			sodiumMg: nutrient("mg per 100 g."),
+			saltG: z.number(),
+			gramsPerUnit: nutrient("Grams in one counted unit (piece, can)."),
 		})
 		.partial(),
 );
 
-/** update_meal nutritionOverride: same flat shape, per serving, no gramsPerUnit. */
+/**
+ * update_meal nutritionOverride: same flat shape, per serving, no gramsPerUnit.
+ * The field description names the required keys, so the properties carry no
+ * descriptions of their own (it is listed twice in update_meal, #18).
+ */
 export const McpMealNutritionOverrideField = z.preprocess(
 	(value) =>
 		value === undefined
@@ -331,21 +347,21 @@ export const McpMealNutritionOverrideField = z.preprocess(
 			: { [PARSED_KEY]: parseMcpMealNutritionOverride(value) },
 	z
 		.looseObject({
-			energyKcal: nutrient("Required. Energy in kcal per serving."),
-			proteinG: nutrient("Required. Protein in g per serving."),
-			fatG: nutrient("Required. Fat in g per serving."),
-			carbG: nutrient("Required. Carbohydrate in g per serving."),
-			fiberG: nutrient("Optional fibre in g per serving."),
-			sugarG: nutrient("Optional sugar in g per serving."),
-			satFatG: nutrient("Optional saturated fat in g per serving."),
-			sodiumMg: nutrient("Optional sodium in mg per serving."),
-			saltG: nutrient("Optional salt in g per serving."),
+			energyKcal: z.number(),
+			proteinG: z.number(),
+			fatG: z.number(),
+			carbsG: z.number(),
+			fiberG: z.number(),
+			sugarG: z.number(),
+			satFatG: z.number(),
+			sodiumMg: z.number(),
+			saltG: z.number(),
 		})
 		.partial(),
 );
 
 export const MCP_MEAL_NUTRITION_OVERRIDE_DESCRIPTION =
-	"Optional. Set the Meal's nutrition per serving yourself (e.g. from the recipe's own label) instead of the totals computed from Ingredients. Required: energyKcal, proteinG, fatG, carbG; optional fiberG, sugarG, satFatG, sodiumMg, saltG. Kept when Ingredients or Cargo change. Pass null to go back to computed totals; omit to leave it as is.";
+	"Optional per-serving nutrition you set yourself instead of totals computed from Ingredients. Required: energyKcal, proteinG, fatG, carbsG. Kept when Ingredients or Cargo change. null returns to computed totals; omit to keep.";
 
 export type UpdateMealOverridePick =
 	| { kind: "top" | "nested" | "none"; raw: unknown }
@@ -377,7 +393,7 @@ export function readMcpMealNutritionOverride(
 }
 
 export const MCP_CARGO_NUTRITION_DESCRIPTION =
-	"Nutrition per 100 g (or 100 ml), from the label's per-100 g column. Required: energyKcal, proteinG, fatG, carbG. Optional (omit when unknown): fiberG, sugarG, satFatG, sodiumMg, saltG, and gramsPerUnit for items counted in units. Aliases calories, protein, fat, carbs and carbsG are accepted. Never send per-serving or whole-package totals: perServing is rejected.";
+	"Per 100 g (or 100 ml) from the label's per-100 g column, never per serving or package. Required: energyKcal, proteinG, fatG, carbsG; omit unknown optional fields. gramsPerUnit for counted items.";
 
 /** Read the parse result the preprocess stored on the tool argument. */
 export function readMcpCargoNutrition(

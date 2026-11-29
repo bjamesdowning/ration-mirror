@@ -100,7 +100,7 @@ describe("tools/list is ChatGPT-strict", () => {
 					"energyKcal",
 					"proteinG",
 					"fatG",
-					"carbG",
+					"carbsG",
 					"fiberG",
 					"sugarG",
 					"satFatG",

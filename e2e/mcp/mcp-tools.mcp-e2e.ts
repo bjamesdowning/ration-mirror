@@ -34,6 +34,7 @@ const AFFECTED_TOOLS = [
 	"log_diary_food",
 	"update_diary_food",
 	"adjust_cargo_item",
+	"add_cargo_item",
 	"match_meals",
 	"propose_manifest_plan",
 	"get_meal",

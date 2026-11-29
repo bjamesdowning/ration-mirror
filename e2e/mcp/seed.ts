@@ -32,6 +32,14 @@ export const SEED_IDS = {
 	cargoCremeId: "e2e00000-0000-4000-8000-000000000024",
 	/** Per-serving nutrition set to the whole 1 kg jar (#16). */
 	cargoPeanutButterId: "e2e00000-0000-4000-8000-000000000025",
+	/**
+	 * Bunched vector scores (#13 follow-up). "egg" and "butter" match none of
+	 * these by name, so they reach the stubbed vector index, where the wrong
+	 * food scores close behind the right one (`vector-stub.ts`).
+	 */
+	cargoEggsId: "e2e00000-0000-4000-8000-000000000026",
+	cargoHoneyId: "e2e00000-0000-4000-8000-000000000027",
+	cargoButterId: "e2e00000-0000-4000-8000-000000000028",
 	mealSoupId: "e2e00000-0000-4000-8000-000000000030",
 	mealPancakesId: "e2e00000-0000-4000-8000-000000000031",
 	/** A Meal with no ingredients (#14). */
@@ -340,6 +348,33 @@ export async function seedMcpKitchen(
 			expiresAt: null,
 			nutrition: PEANUT_BUTTER_NUTRITION,
 			createdAt: nowS - 6,
+		},
+		{
+			id: ids.cargoEggsId,
+			name: "Free range eggs",
+			quantity: 12,
+			unit: "unit",
+			expiresAt: null,
+			nutrition: null,
+			createdAt: nowS - 5,
+		},
+		{
+			id: ids.cargoHoneyId,
+			name: "Honey",
+			quantity: 340,
+			unit: "g",
+			expiresAt: null,
+			nutrition: null,
+			createdAt: nowS - 4,
+		},
+		{
+			id: ids.cargoButterId,
+			name: "Unsalted butter",
+			quantity: 250,
+			unit: "g",
+			expiresAt: null,
+			nutrition: null,
+			createdAt: nowS - 3,
 		},
 	];
 	for (const row of cargoRows) {

@@ -180,7 +180,12 @@ export type MealNutritionSnapshot = {
 	 */
 	recipeMassG?: number | null;
 	/** Rollup notes, such as count units that ignored per-100 g density. */
-	warnings?: string[];
+	warnings?: string[] /**
+	 * "user_override" when someone set the per-serving values by hand
+	 * (update_meal nutritionOverride). Recompute keeps it until it is cleared.
+	 * Absent on computed snapshots.
+	 */;
+	source?: "user_override";
 };
 
 export type MassResolutionResult = {

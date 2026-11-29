@@ -28,7 +28,11 @@ import type { SEED_IDS } from "./seed";
 export const VECTOR_STUB_WORKER = "ration-mcp-e2e-vectorize";
 export const VECTOR_STUB_EXPORT = "VectorizeStub";
 
-/** Must match `app/lib/vector.server.ts` (checked by a unit test). */
+/**
+ * Must match `app/lib/vector.server.ts` (EMBED_CACHE_PREFIX, legacyCacheKey,
+ * gemma2CacheKey, EMBEDDING_DIMENSIONS). If they drift, the egg and butter
+ * e2e cases fail with `not_found`.
+ */
 export const E2E_EMBED_CACHE_PREFIX = "vec:";
 export const E2E_EMBEDDING_DIMENSIONS = 768;
 const GEMMA_2_KEY_INFIX = "@cf/google/embeddinggemma-2:768:v1:";

@@ -699,7 +699,18 @@ export const TOOL_CASES: ToolCase[] = [
 			quantity: 300,
 			unit: "g",
 			nutrition: {
-				per100g: { energyKcal: 5000, proteinG: 90, fatG: 90, carbG: 90 },
+				// The override schema needs every field; unknown ones are null.
+				per100g: {
+					energyKcal: 5000,
+					proteinG: 90,
+					fatG: 90,
+					carbG: 90,
+					fiberG: null,
+					sugarG: null,
+					satFatG: null,
+					sodiumMg: null,
+					saltG: null,
+				},
 			},
 		}),
 		maxBytes: 3_000,

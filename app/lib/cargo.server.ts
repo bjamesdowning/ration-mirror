@@ -1409,6 +1409,8 @@ export async function updateItem(
 		 * Bypasses client override schema — never accept this from request body.
 		 */
 		setNutrition?: NutritionSnapshot | null;
+		/** Called with the number of Meals queued for a nutrition recompute. */
+		onMealsQueued?: (count: number) => void;
 	},
 ) {
 	const d1 = drizzle(env.DB);
@@ -1567,9 +1569,11 @@ export async function updateItem(
 			itemId,
 			updatedItem.name,
 			flagContext,
-		).catch((err) =>
-			log.error("[Nutrition] meal recompute after cargo update failed:", err),
-		);
+		)
+			.then((count) => options?.onMealsQueued?.(count))
+			.catch((err) =>
+				log.error("[Nutrition] meal recompute after cargo update failed:", err),
+			);
 	}
 
 	const tagMap = await getTagsForCargoIds(env.DB, [itemId]);

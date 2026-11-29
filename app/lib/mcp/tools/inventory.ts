@@ -223,7 +223,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "update_cargo_item",
 			description:
-				"Set absolute fields on a pantry item (name, quantity, unit, expiry, domain, tags, optional nutrition override). Quantity may be 0 (out of stock; item remains as a restock reminder). Pass expiresAt as null (or empty string) to clear expiry; omit expiresAt to leave it unchanged. When nutrition is omitted and name changes, USDA may auto-resolve if nutrition-engine is on. Use remove_cargo_item only when the user wants the line deleted. For relative changes like 'ate 2', prefer adjust_cargo_item. Implausible nutrition is saved as given, and nutritionWarnings (only when present) flags it; confirm those numbers with the person.",
+				"Set absolute fields on a pantry item (name, quantity, unit, expiry, domain, tags, optional nutrition). Quantity may be 0 (out of stock; item remains as a restock reminder). expiresAt is an ISO date; null (or empty string) clears it; omit it to leave it unchanged. nutrition is per 100 g as printed on the label (never per package); null clears it. When nutrition is omitted and the name changes, USDA may re-match. When nutrition changes, Meals that use this item are re-totalled in the background and mealsQueued says how many. Use remove_cargo_item only when the user wants the line deleted. For relative changes like 'ate 2', prefer adjust_cargo_item. Implausible nutrition is saved as given, and nutritionWarnings (only when present) flags it; confirm those numbers with the person.",
 			inputSchema: z.object({
 				itemId: UuidSchema,
 				name: z.string().min(1).optional(),
@@ -251,6 +251,19 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 						: a.expiresAt === null || a.expiresAt === ""
 							? null
 							: new Date(a.expiresAt);
+				if (expiresAt && Number.isNaN(expiresAt.getTime())) {
+					return err(
+						"update_cargo_item",
+						"invalid_input",
+						`expiresAt "${a.expiresAt}" is not a date.`,
+						{
+							details: { field: "expiresAt" },
+							recoveryHint:
+								"Send an ISO date like 2026-12-31, null to clear, or omit it.",
+						},
+					);
+				}
+				let mealsQueued: number | undefined;
 				const updated = await updateItem(
 					env,
 					ctx.organizationId,
@@ -272,6 +285,9 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 					{
 						userId: ctx.userId,
 						flagContext: resolveAgentFlagContext(env, ctx),
+						onMealsQueued: (count) => {
+							mealsQueued = count;
+						},
 					},
 				);
 				if (!updated) {
@@ -308,6 +324,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 						...(coerced?.normalizedFrom
 							? { unitNormalizedFrom: coerced.normalizedFrom }
 							: {}),
+						...(mealsQueued ? { mealsQueued } : {}),
 					},
 					warnings ? { warnings } : undefined,
 				);

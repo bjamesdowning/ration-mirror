@@ -14,6 +14,7 @@ import {
 	getSupplyListById,
 	updateSupplyItem,
 } from "../../supply.server";
+import { deriveDockOperationKey } from "../../supply-dock-operation.server";
 import {
 	LIVE_ONLY_DOCK_MESSAGE,
 	MUTABLE_SUPPLY_LIST_STATES,
@@ -62,6 +63,27 @@ async function requireSupplyLibrary(
 		);
 	}
 	return null;
+}
+
+/**
+ * complete_supply_list idempotency key (Chef 1.12.1 finding 1): the caller's
+ * operationKey, else one derived from listId + itemIds. A whole-list dock
+ * without a key gets none (the claim rows still stop a double dock).
+ */
+export function completeSupplyListOperationKey(args: {
+	operationKey?: unknown;
+	itemIds?: unknown;
+	listId?: unknown;
+}): string | undefined {
+	if (typeof args.operationKey === "string") return args.operationKey;
+	if (!Array.isArray(args.itemIds) || args.itemIds.length === 0)
+		return undefined;
+	const ids = args.itemIds.filter((id): id is string => typeof id === "string");
+	// Supply Item ids are unique, so the (optional) listId only scopes it.
+	return deriveDockOperationKey(
+		typeof args.listId === "string" ? args.listId : "live",
+		ids,
+	);
 }
 
 export function createSupplyToolDefs(env: McpToolsEnv) {
@@ -199,6 +221,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 					name: item.name,
 					quantity: item.quantity,
 					unit: item.unit,
+					sourceCargoId: item.sourceCargoId ?? null,
 				});
 			},
 		}),
@@ -314,7 +337,7 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "complete_supply_list",
 			description:
-				"Dock bought Supply Items from the Live list into Cargo and remove them from the list (all bought items, or only itemIds). Each item merges into its linked Cargo item, else a Cargo line with the same name, else the same food in the same unit family; otherwise a new Cargo line is created. Each item reports matchedBy (linked_item, exact_name, contained_name, similar_name, or null when created) and mergedInto or created {id, name}; new lines carry nutritionOutcome and nutritionWarnings when no nutrition was attached. Destructive: pass confirm:true.",
+				"Dock bought Supply Items from the Live list into Cargo and remove them from the list (all bought items, or only itemIds). Each item merges into its linked Cargo item, else a Cargo line with the same name, else the same food in the same unit family; otherwise a new Cargo line is created. Each item reports matchedBy (linked_item, exact_name, contained_name, similar_name, or null when created) and mergedInto or created {id, name}; new lines carry nutritionOutcome. USDA nutrition for new lines is looked up after the dock (nutritionOutcome.status pending with a nutrition_pending warning); read the line again with get_cargo_item for the result. Idempotent: the reply carries operationKey (yours, or one derived from itemIds); a retry with the same operationKey, or the same itemIds, returns the first reply with replayed:true and docks nothing again. On timeout_ambiguous, retry with that operationKey. Destructive: pass confirm:true.",
 			inputSchema: z.object({
 				confirm: z.boolean(),
 				listId: UuidSchema.optional(),
@@ -326,7 +349,11 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 					.describe(
 						"Only dock these bought Supply Items; others stay on the list.",
 					),
+				operationKey: UuidSchema.optional().describe(
+					"Idempotency key (UUID). Reuse it to retry; a replay returns the first reply. Without it, a key is derived from listId + itemIds when itemIds is set.",
+				),
 			}),
+			operationKeyFor: (args) => completeSupplyListOperationKey(args),
 			scopes: ["mcp:supply:write", "mcp:inventory:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
@@ -379,7 +406,12 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 						userId: ctx.userId,
 						flagContext: resolveAgentFlagContext(env, ctx),
 					},
-					{ itemIds: a.itemIds },
+					{
+						itemIds: a.itemIds,
+						// Same args → same key as a timeout_ambiguous reply names.
+						operationKey: completeSupplyListOperationKey(a),
+						waitUntil: ctx.waitUntil,
+					},
 				);
 				return ok("complete_supply_list", withDockNutritionHints(result));
 			},

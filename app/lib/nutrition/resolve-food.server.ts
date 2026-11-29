@@ -90,6 +90,44 @@ export async function resolveFoodName(
 	name: string,
 	opts?: ResolveFoodNameOptions,
 ): Promise<ResolvedFood | null> {
+	const resolved = await resolveFoodNameOnce(env, name, opts);
+	if (resolved || !env.NUTRITION_DB) return resolved;
+	// Chef 1.12.1 F6: "QA150 rice" missed because every FTS word must match
+	// and "qa150" is in no USDA name. Try once more without test markers and
+	// pack sizes, accepting only a high-confidence match (a weak one is still
+	// dropped with a warning, 1.11.49) and writing no ledger row for it.
+	const core = coreFoodName(name);
+	if (!core || core === normalizeForMatch(name)) return null;
+	return resolveFoodNameOnce(env, core, {
+		...opts,
+		requireAutoAccept: true,
+		writeLedger: false,
+	});
+}
+
+/** Test markers ("qa150", "e2e", "test3") and pack sizes ("500g", "2x"). */
+const NON_FOOD_TOKEN =
+	/^(?:(?:qa|test|e2e|tmp|dev|demo)\d*|\d+(?:\.\d+)?(?:g|kg|mg|ml|l|cl|oz|lb|lbs|x|pk|pack|ct)?)$/;
+
+/**
+ * The food words of a name with test markers and pack sizes removed, or
+ * null when nothing is left. "QA150 rice" → "rice", "rice 2kg" → "rice";
+ * "v8 juice" and "7up" are left alone.
+ */
+export function coreFoodName(name: string): string | null {
+	const tokens = normalizeForMatch(name).split(" ").filter(Boolean);
+	const kept = tokens.filter((token) => !NON_FOOD_TOKEN.test(token));
+	if (kept.length === 0 || !kept.some((token) => /[a-z]{3,}/.test(token))) {
+		return null;
+	}
+	return kept.join(" ");
+}
+
+async function resolveFoodNameOnce(
+	env: Env,
+	name: string,
+	opts?: ResolveFoodNameOptions,
+): Promise<ResolvedFood | null> {
 	if (!env.NUTRITION_DB) {
 		emitNutritionResolve("unavailable");
 		return null;

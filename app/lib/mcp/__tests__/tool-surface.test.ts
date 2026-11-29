@@ -143,6 +143,37 @@ describe("server instructions and guide (#21)", () => {
 	});
 });
 
+describe("ration://guide reads (Chef 1.12.1 F9)", () => {
+	it("is listed and returns the guide text", async () => {
+		const client = await connectedClient(allOff);
+		try {
+			const { resources } = await client.listResources();
+			expect(resources.map((r) => r.uri)).toContain("ration://guide");
+			const read = await client.readResource({ uri: "ration://guide" });
+			const text = read.contents
+				.map((c) => ("text" in c ? String(c.text) : ""))
+				.join("");
+			expect(text).toBe(MCP_GUIDE_MARKDOWN);
+		} finally {
+			await client.close();
+		}
+	});
+});
+
+describe("stale tool lists (Chef 1.12.1 F8)", () => {
+	it("instructions, guide and get_context point at versions.toolsList", async () => {
+		expect(MCP_SERVER_INSTRUCTIONS).toContain("get_context.versions.toolsList");
+		expect(MCP_SERVER_INSTRUCTIONS).toMatch(/list tools again/);
+		expect(MCP_GUIDE_MARKDOWN).toMatch(
+			/earlier session[\s\S]*get_context\.versions\.toolsList/,
+		);
+		const tools = await listToolsForEnv(allOff);
+		const context = tools.find((tool) => tool.name === "get_context");
+		expect(context?.description).toMatch(/versions\.toolsList/);
+		expect(context?.description).toMatch(/cached/);
+	});
+});
+
 describe("invalid arguments (#17)", () => {
 	it("come back as a tool error naming the field, not a protocol error", async () => {
 		const client = await connectedClient(signedIn);

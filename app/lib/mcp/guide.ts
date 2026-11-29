@@ -7,7 +7,7 @@
 
 export const MCP_SERVER_INSTRUCTIONS = [
 	"Ration is a kitchen: Cargo (stock), Galley (Meals), Manifest (Meals scheduled by date and slot), Supply (Supply Lists), and Daily Fuel (one person's own record of what they ate; each row is a Fuel entry).",
-	"Call get_context first.",
+	"Call get_context first. Your client may keep an old tool list: when get_context.versions.toolsList differs from the one you saw, list tools again.",
 	"Prefer ids from earlier replies over names.",
 	"On a retry, reuse the same operationKey (and idempotencyKey) so a write is not applied twice.",
 	"Pass confirm:true on destructive writes only after the person agrees.",
@@ -44,7 +44,7 @@ export const MCP_GUIDE_MARKDOWN = `# Ration MCP guide
 - Some tools are switched on per account while they roll out. A tool that is off for the signed-in person is left out of tools/list. If you call it from an older list, it answers \`feature_disabled\`.
 - Daily Fuel, saved foods, barcode lookup and Apple Health export need the Ration iPhone app 1.6.0 or later on that person's phone; older versions do not show them.
 - Apple Health samples are written by the iPhone, never by these tools.
-- \`get_context.versions.toolsList\` changes whenever the tool list changes. If it differs from the list you cached, list tools again.
+- Some clients keep the tool list from an earlier session. \`get_context.versions.toolsList\` is a fingerprint of the current list: it changes whenever the tool list changes. Compare it on every session; if it differs from the list you cached (or a tool you remember is missing or answers unknown tool), list tools again and use only the tools in the new list.
 
 ## Nutrition
 - Cargo nutrition is per 100 g (or 100 ml) from the label. Carbohydrate is \`carbsG\` everywhere; \`carbG\` is accepted as an alias on input.

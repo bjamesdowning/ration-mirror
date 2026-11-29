@@ -24,3 +24,17 @@ export class SupplyItemLimitError extends Error {
 		this.limit = limit;
 	}
 }
+
+/**
+ * Another request docked (some of) these Supply Items first (Chef 1.12.1
+ * finding 1). Nothing of this request was written.
+ */
+export class SupplyDockConflictError extends Error {
+	override name = "SupplyDockConflictError" as const;
+	code = "dock_conflict" as const;
+	constructor() {
+		super(
+			"These Supply Items were already docked by another request. Read the Supply list again before docking.",
+		);
+	}
+}

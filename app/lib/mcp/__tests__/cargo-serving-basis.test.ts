@@ -50,7 +50,9 @@ describe("cargoServingBasis", () => {
 			),
 		).toEqual({
 			basis: "package_total",
-			grams: expect.any(Number),
+			// Chef 1.12.1 F3: mass at milk density (1.03), plus the volume.
+			grams: 1030,
+			ml: 1000,
 			description: null,
 		});
 		expect(
@@ -88,10 +90,37 @@ describe("cargoServingBasis", () => {
 		).toEqual({ basis: "package_total", grams: null, description: null });
 	});
 
-	it("is null without perServing", () => {
+	it("names per_100g for a USDA match with no household portion (Chef 1.12.1 F7)", () => {
 		expect(
 			cargoServingBasis({ source: "usda", per100g, perServing: null }),
+		).toEqual({ basis: "per_100g", grams: 100, description: null });
+		expect(
+			agentCargoNutrition({ source: "usda", per100g, perServing: null }),
+		).toMatchObject({
+			perServing: null,
+			serving: { basis: "per_100g", grams: 100 },
+		});
+	});
+
+	it("is null without perServing for typed values", () => {
+		expect(
+			cargoServingBasis({ source: "user_override", per100g, perServing: null }),
 		).toBeNull();
+	});
+
+	it("reports ml for ml stock and none for g stock (Chef 1.12.1 F3)", () => {
+		expect(
+			cargoServingBasis(
+				{ source: "user_override", per100g, perServing: { energyKcal: 1 } },
+				{ quantity: 250, unit: "ml", name: "Oat milk" },
+			),
+		).toMatchObject({ basis: "package_total", ml: 250 });
+		expect(
+			cargoServingBasis(
+				{ source: "user_override", per100g, perServing: { energyKcal: 1 } },
+				{ quantity: 500, unit: "g", name: "Granola" },
+			),
+		).not.toHaveProperty("ml");
 	});
 
 	it("is added to the agent reply", () => {

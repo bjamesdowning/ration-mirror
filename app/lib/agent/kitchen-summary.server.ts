@@ -164,6 +164,7 @@ export async function buildKitchenSummary(
 							quantity: item.quantity,
 							unit: item.unit,
 							isPurchased: item.isPurchased,
+							sourceCargoId: item.sourceCargoId ?? null,
 						})),
 				}
 			: null,

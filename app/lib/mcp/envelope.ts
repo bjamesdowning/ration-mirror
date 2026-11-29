@@ -352,6 +352,13 @@ export function mapErrorToEnvelope(
 					"Ask the user to review and grant the required nutrition consent in Ration Privacy settings, then retry the same operation key.",
 			});
 		}
+		if (code === "dock_conflict" || error.name === "SupplyDockConflictError") {
+			return err(tool, "conflict", error.message, {
+				details: { code: "dock_conflict" },
+				recoveryHint:
+					"Call get_supply_list and get_cargo_item to see what was docked. Do not dock these items again.",
+			});
+		}
 		if (
 			code === "entry_not_prepared" ||
 			error.name === "ManifestEntryNotPreparedError"

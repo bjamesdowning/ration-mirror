@@ -46,7 +46,9 @@ export type CargoNutritionOutcome =
 			matchQuality: string | null;
 			description: string | null;
 	  }
-	| { status: "no_nutrition"; description: string | null };
+	| { status: "no_nutrition"; description: string | null }
+	/** Chef 1.12.1 F1: USDA lookup deferred until after the dock commits. */
+	| { status: "pending" };
 
 /** All four core macros known. A missing macro is unknown, never 0. */
 export function hasAllCoreMacros(values: NullableNutrientValues): boolean {

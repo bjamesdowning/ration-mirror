@@ -21,13 +21,16 @@ import {
 	mealPlan,
 	supplyItem,
 	supplyList,
+	supplyOperation,
 	supplySnooze,
 } from "../db/schema";
 import { computeBaseFields, effectiveBaseFields } from "./base-quantity";
 import { assertCargoIngestCapacity, checkCapacity } from "./capacity.server";
 import {
+	type DockSummary,
 	dockSupplyItems,
 	ingestCargoItems,
+	resolveCargoNutritionFlagContext,
 	summarizeDockedItems,
 } from "./cargo.server";
 import { type CargoIndexRow, fetchOrgCargoIndex } from "./cargo-index.server";
@@ -58,6 +61,7 @@ import {
 	sumConvertedToTarget,
 } from "./matching.server";
 import { projectNutritionSnapshotToLegacy } from "./nutrition/adapters";
+import { resolveDockedCargoNutrition } from "./nutrition/docked-cargo-nutrition.server";
 import { isPlanFuelActionsEnabled } from "./nutrition/fast-log-flag.server";
 import type { AnyNutritionSnapshot } from "./nutrition/types";
 import { getOrganizationMetadata } from "./org-supply-settings.server";
@@ -76,6 +80,13 @@ import {
 	scaleQuantity,
 	scaleQuantityExact,
 } from "./scale.server";
+import {
+	DOCK_ITEM_CLAIM_TYPE,
+	DOCK_OPERATION_TYPE,
+	dockItemClaimId,
+	dockOperationId,
+	readDockReplay,
+} from "./supply-dock-operation.server";
 import type { DockedSupplyItemForReconcile } from "./supply-dock-reconcile";
 import {
 	isManualOnlySupplyItem,
@@ -87,6 +98,7 @@ import {
 import { assignMissingQuotaSlots } from "./supply-list-capacity.server";
 import {
 	InvalidListStateError,
+	SupplyDockConflictError,
 	SupplyItemLimitError,
 	SupplyListNotFoundError,
 } from "./supply-list-errors";
@@ -2670,12 +2682,28 @@ export async function reconcileSupplyAfterDock(
  * Items; ids that are not bought items on this list are returned in
  * `skippedItemIds` and left alone.
  */
+export type CompleteSupplyDockOptions = {
+	itemIds?: readonly string[];
+	/**
+	 * Idempotency key (Chef 1.12.1 finding 1). A retry with the same key
+	 * returns the first reply with `replayed: true` and docks nothing.
+	 */
+	operationKey?: string;
+	/**
+	 * Worker `ctx.waitUntil`. When set, USDA nutrition for new lines and
+	 * merge targets without nutrition is looked up after the dock commits
+	 * (`nutritionOutcome: { status: "pending" }` in the reply), and vector
+	 * upserts run in the background.
+	 */
+	waitUntil?: (promise: Promise<unknown>) => void;
+};
+
 export async function completeSupplyList(
 	env: Env,
 	organizationId: string,
 	listId: string,
 	options: SupplyListOperationOptions = {},
-	dock: { itemIds?: readonly string[] } = {},
+	dock: CompleteSupplyDockOptions = {},
 ) {
 	const d1 = drizzle(env.DB);
 	const list = await loadSupplyListRow(env.DB, organizationId, listId);
@@ -2683,6 +2711,18 @@ export async function completeSupplyList(
 	const state = resolveSupplyListState(list);
 	if (!canDockSupplyList(state)) {
 		throw new InvalidListStateError(state, LIVE_ONLY_DOCK_MESSAGE);
+	}
+	const operationKey = dock.operationKey;
+	const keyFields = operationKey ? { operationKey } : {};
+
+	// 0. A retry with the same key returns the first reply (F1).
+	if (operationKey) {
+		const replay = await readDockReplay<Record<string, unknown>>(
+			env.DB,
+			organizationId,
+			operationKey,
+		);
+		if (replay.found) return dockReplayResult(replay.result, operationKey);
 	}
 
 	// 1. Get purchased items
@@ -2706,47 +2746,170 @@ export async function completeSupplyList(
 			created: 0,
 			message: "No purchased items to dock",
 			...(wanted ? { skippedItemIds } : {}),
+			...keyFields,
 		};
 	}
 
-	// 2. Dock them (shared dock rules for web, iOS, MCP and Copilot, #9)
-	const results = await dockSupplyItems(env, organizationId, purchasedItems, {
-		userId: options.userId,
-		flagContext: options.flagContext,
-	});
+	// 2. Dock them (shared dock rules for web, iOS, MCP and Copilot, #9) in
+	// one D1 batch with the claim rows and the Supply clear (F1).
+	const appliedAt = new Date();
+	const claimRows = purchasedItems.map((item) => ({
+		id: crypto.randomUUID(),
+		organizationId,
+		listId,
+		operationId: dockItemClaimId(item.id),
+		operationType: DOCK_ITEM_CLAIM_TYPE,
+		appliedAt,
+		resultJson: null,
+	}));
+	const before: unknown[] = chunkArray(
+		claimRows,
+		DOCK_CLAIM_ROWS_PER_INSERT,
+	).map((chunk) => d1.insert(supplyOperation).values(chunk));
+	const deleteOps = chunkArray(purchasedItems, D1_MAX_BOUND_PARAMS - 1).map(
+		(chunk) =>
+			d1.delete(supplyItem).where(
+				and(
+					eq(supplyItem.listId, listId),
+					inArray(
+						supplyItem.id,
+						chunk.map((item) => item.id),
+					),
+				),
+			),
+	);
+	const deferNutrition = Boolean(dock.waitUntil);
+	let results: Awaited<ReturnType<typeof dockSupplyItems>>;
+	try {
+		results = await dockSupplyItems(env, organizationId, purchasedItems, {
+			userId: options.userId,
+			flagContext: options.flagContext,
+			waitUntil: dock.waitUntil,
+			deferNutrition,
+			atomicWith: {
+				before,
+				after: (summary) => [
+					...(operationKey
+						? [
+								d1.insert(supplyOperation).values({
+									id: crypto.randomUUID(),
+									organizationId,
+									listId,
+									operationId: dockOperationId(operationKey),
+									operationType: DOCK_OPERATION_TYPE,
+									appliedAt,
+									resultJson: JSON.stringify(
+										dockedReply(summary, wanted ? skippedItemIds : null),
+									),
+								}),
+							]
+						: []),
+					...deleteOps,
+				],
+			},
+		});
+	} catch (error) {
+		if (!isUniqueConstraintError(error)) throw error;
+		// Another request docked these first; nothing of ours landed.
+		if (operationKey) {
+			const replay = await readDockReplay<Record<string, unknown>>(
+				env.DB,
+				organizationId,
+				operationKey,
+			);
+			if (replay.found) return dockReplayResult(replay.result, operationKey);
+		}
+		throw new SupplyDockConflictError();
+	}
 
+	// 3. Nutrition lookups for new lines run after the commit (F1).
+	if (deferNutrition && dock.waitUntil) {
+		const pendingCargoIds = results.items.flatMap((item) => {
+			if (item.status === "created" && item.created) {
+				return item.nutritionOutcome?.status === "pending"
+					? [item.created.id]
+					: [];
+			}
+			return item.mergedInto ? [item.mergedInto.id] : [];
+		});
+		if (pendingCargoIds.length > 0) {
+			dock.waitUntil(
+				resolveDockedCargoNutrition(
+					env,
+					organizationId,
+					pendingCargoIds,
+					resolveCargoNutritionFlagContext(env, options),
+					{ userId: options.userId },
+				).catch((error) =>
+					log.error("[Supply] deferred dock nutrition failed", {
+						error: String(error),
+					}),
+				),
+			);
+		}
+	}
+
+	// 4. Reconcile restock toggles and rebuild Supply. The dock has already
+	// committed, so a failure here is reported, not thrown (a throw would
+	// invite a retry of a dock that already happened).
 	const dockedForReconcile = purchasedItems.map((item) =>
 		supplyRowToDockedReconcile(item),
 	);
-
-	// 3. Reconcile before list cleanup so a failed resync leaves purchased rows for retry
-	const reconcileResult = await reconcileSupplyAfterDock(
-		env,
-		organizationId,
-		dockedForReconcile,
-		options,
-	);
-
-	// 4. Remove purchased rows from the list
-	for (const deleteChunk of chunkArray(purchasedItems, D1_MAX_BOUND_PARAMS)) {
-		const deleteOps = deleteChunk.map((item) =>
-			d1.delete(supplyItem).where(eq(supplyItem.id, item.id)),
+	let reconcileResult = {
+		cargoSelectionsCleared: 0,
+		cargoSelectionsReduced: 0,
+	};
+	let supplyResyncFailed = false;
+	try {
+		reconcileResult = await reconcileSupplyAfterDock(
+			env,
+			organizationId,
+			dockedForReconcile,
+			options,
 		);
-		const [firstDelete, ...remainingDeletes] = deleteOps;
-
-		if (!firstDelete) continue;
-		await d1.batch([firstDelete, ...remainingDeletes]);
+	} catch (error) {
+		supplyResyncFailed = true;
+		log.error("[Supply] reconcile after dock failed", {
+			error: String(error),
+		});
 	}
 
+	return {
+		...dockedReply(results, wanted ? skippedItemIds : null),
+		cargoSelectionsCleared: reconcileResult.cargoSelectionsCleared,
+		cargoSelectionsReduced: reconcileResult.cargoSelectionsReduced,
+		...(supplyResyncFailed ? { supplyResyncFailed: true } : {}),
+		...keyFields,
+	};
+}
+
+/** Rows per claim insert: 7 columns each, under D1's 100 bound parameters. */
+const DOCK_CLAIM_ROWS_PER_INSERT = 14;
+
+function dockedReply(results: DockSummary, skippedItemIds: string[] | null) {
 	return {
 		docked: results.updated + results.created,
 		summary: { updated: results.updated, created: results.created },
 		/** Where each Supply Item went: mergedInto {id, name} or created {id, name}. */
 		items: results.items,
-		cargoSelectionsCleared: reconcileResult.cargoSelectionsCleared,
-		cargoSelectionsReduced: reconcileResult.cargoSelectionsReduced,
 		message: undefined,
-		...(wanted ? { skippedItemIds } : {}),
+		...(skippedItemIds ? { skippedItemIds } : {}),
+	};
+}
+
+/** The first reply for this key; the docked lines were not docked again. */
+function dockReplayResult(
+	stored: Record<string, unknown> | null,
+	operationKey: string,
+) {
+	return {
+		docked: 0,
+		created: 0,
+		...(stored ?? {}),
+		message:
+			"Already docked with this operationKey; nothing was docked again. This is the first reply.",
+		replayed: true as const,
+		operationKey,
 	};
 }
 

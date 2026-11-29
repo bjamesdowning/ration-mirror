@@ -61,6 +61,12 @@ export type MakeToolOptions<TArgs extends Record<string, unknown>, TData> = {
 	 * Defaults to MCP_TOOL_TIMEOUT_MS.
 	 */
 	timeoutMs?: number | null;
+	/**
+	 * The idempotency key a timeout_ambiguous reply names. Defaults to
+	 * `args.operationKey`; complete_supply_list derives one from itemIds
+	 * (Chef 1.12.1 finding 1).
+	 */
+	operationKeyFor?: (args: TArgs) => string | undefined;
 	handler: (ctx: McpToolContext, args: TArgs) => Promise<ToolEnvelope<TData>>;
 };
 
@@ -84,6 +90,8 @@ export type SharedToolDefinition = {
 	needsApproval?: SharedToolApproval<Record<string, unknown>>;
 	/** Override default tool timeout; `null` disables (credit/queue jobs). */
 	timeoutMs?: number | null;
+	/** See MakeToolOptions.operationKeyFor. */
+	operationKeyFor?: (args: Record<string, unknown>) => string | undefined;
 	readOnlyHint?: boolean;
 	destructiveHint?: boolean;
 	idempotentHint?: boolean;
@@ -226,7 +234,9 @@ export async function runTool<TArgs extends Record<string, unknown>, TData>(
 			const isMutation =
 				opts.rateLimitCategory != null &&
 				MCP_MUTATION_RATE_LIMIT_CATEGORIES.has(opts.rateLimitCategory);
-			const operationKeyValue = (args as Record<string, unknown>).operationKey;
+			const operationKeyValue = opts.operationKeyFor
+				? opts.operationKeyFor(args)
+				: (args as Record<string, unknown>).operationKey;
 			const operationKey =
 				typeof operationKeyValue === "string" ? operationKeyValue : undefined;
 			envelope = await Promise.race([
@@ -419,6 +429,16 @@ export function registerSharedMcpTool(
 		rateLimitCategory: definition.rateLimitCategory,
 		audit: definition.audit,
 		timeoutMs: definition.timeoutMs,
+		operationKeyFor: definition.operationKeyFor
+			? (args) => {
+					const parsed = inputSchema.safeParse(args ?? {});
+					return parsed.success
+						? definition.operationKeyFor?.(
+								parsed.data as Record<string, unknown>,
+							)
+						: undefined;
+				}
+			: undefined,
 		// #17: the SDK no longer rejects bad arguments with JSON-RPC -32602.
 		// They are checked here, after scope and rate limit, and come back as
 		// an `invalid_input` tool result that names the field.

@@ -7,6 +7,12 @@ import type { FoodMatchCandidate } from "./rank-food-match";
 
 const FDC_SEARCH_URL = "https://api.nal.usda.gov/fdc/v1/foods/search";
 
+/**
+ * Chef 1.12.1 F1: the live search had no timeout and sat on the request
+ * path of add_cargo_item / dock. A slow FDC answer now counts as no answer.
+ */
+export const FDC_SEARCH_TIMEOUT_MS = 4_000;
+
 type FdcSearchFood = {
 	fdcId?: number;
 	description?: string;
@@ -28,6 +34,7 @@ export async function searchFdcApiCandidates(
 		const res = await fetch(`${FDC_SEARCH_URL}?api_key=${apiKey}`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
+			signal: AbortSignal.timeout(FDC_SEARCH_TIMEOUT_MS),
 			body: JSON.stringify({
 				query,
 				dataType: ["Foundation", "SR Legacy", "Survey (FNDDS)"],

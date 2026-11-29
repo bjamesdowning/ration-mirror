@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
 	agentMealNutrition,
+	cargoMissingNutritionWarnings,
 	cargoNutritionWarnings,
 	intakeNutritionWarnings,
 	isNegligibleCalorieIngredient,
 	mealNutritionWarnings,
+	NUTRITION_PENDING_STALE_MS,
 	withDockNutritionHints,
 	withNutritionWarnings,
 } from "../nutrition-warnings";
@@ -493,5 +495,34 @@ describe("agentMealNutrition (Chef 1.12.0 item 6)", () => {
 		expect(
 			compactMealNutrition({ ...computed, source: "user_override" })?.source,
 		).toBe("meal_override");
+	});
+});
+
+describe("pending dock nutrition (Chef 1.12.1 F1/F2)", () => {
+	it("a pending lookup warns nutrition_pending, then reads as no_nutrition once stale", () => {
+		const now = 1_000_000;
+		expect(
+			cargoMissingNutritionWarnings(
+				{ status: "pending", at: now - 1_000 },
+				now,
+			),
+		).toEqual([expect.objectContaining({ code: "nutrition_pending" })]);
+		expect(
+			cargoMissingNutritionWarnings(
+				{ status: "pending", at: now - NUTRITION_PENDING_STALE_MS - 1 },
+				now,
+			),
+		).toEqual([expect.objectContaining({ code: "no_nutrition" })]);
+	});
+
+	it("the dock reply warns on a pending new line", () => {
+		const reply = withDockNutritionHints({
+			items: [{ status: "created", nutritionOutcome: { status: "pending" } }],
+		});
+		expect(reply.items[0]).toMatchObject({
+			nutritionWarnings: [
+				expect.objectContaining({ code: "nutrition_pending" }),
+			],
+		});
 	});
 });

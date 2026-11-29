@@ -304,6 +304,26 @@ function byName<T extends { name: string }>(rows: readonly T[]): T[] {
 		.sort((a, b) => foldStockName(a.name).localeCompare(foldStockName(b.name)));
 }
 
+/**
+ * Lexical score for a `contained_name` hit (Chef 1.12.1 F4): the cook
+ * threshold plus the share of the row's words the query covers, so it is
+ * never below a cook match and below an exact name (1). "milk" → "Whole
+ * milk" covers 1 of 2 words: threshold + (1 - threshold) × 0.5.
+ */
+export function containedNameScore(
+	query: string,
+	rowName: string,
+	cookThreshold: number = STOCK_NAME_MATCH_THRESHOLD,
+): number {
+	const queryTokens = new Set(stockNameTokens(query));
+	const rowTokens = stockNameTokens(rowName);
+	if (rowTokens.length === 0) return cookThreshold;
+	const covered = rowTokens.filter((token) => queryTokens.has(token)).length;
+	const coverage = Math.min(1, covered / rowTokens.length);
+	const score = cookThreshold + (1 - cookThreshold) * coverage;
+	return Math.min(0.99, Math.round(score * 1000) / 1000);
+}
+
 export type IngredientSearchReason =
 	| "exact_name"
 	| "contained_name"
@@ -352,9 +372,15 @@ export function rankIngredientSearchHits<
 	for (const row of byName(contained)) {
 		if (taken.has(row.id) || !stockNamesAgree(query, row.name)) continue;
 		const score = scoreById.get(row.id);
+		const semantic = score != null && Number.isFinite(score) ? score : 0;
 		out.push({
 			...row,
-			matchScore: score != null && Number.isFinite(score) ? score : 0,
+			// Chef 1.12.1 F4: was the vector score or 0 (no vector), so a
+			// cookMatch row could read matchScore 0.
+			matchScore: Math.max(
+				semantic,
+				containedNameScore(query, row.name, cookThreshold),
+			),
 			cookMatch: true,
 			reason: "contained_name",
 		});

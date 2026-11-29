@@ -1321,4 +1321,174 @@ export const TOOL_CASES: ToolCase[] = [
 			expect(record(data).quantity).toBe(300);
 		},
 	},
+	// Phase 5 / Chef 1.12.0 live check.
+	{
+		id: "add_supply_item:linked-milk",
+		tool: "add_supply_item",
+		freshRateWindow: true,
+		args: (ctx) => ({
+			name: "Milk refill",
+			quantity: 500,
+			unit: "ml",
+			cargoId: ctx.ids.cargoMilkId,
+		}),
+		maxBytes: 1_000,
+		check: (data, ctx) => {
+			// Item 1: the line carries the Cargo link.
+			expect(record(data).sourceCargoId).toBe(ctx.ids.cargoMilkId);
+		},
+	},
+	{
+		id: "add_supply_item:foreign-cargo",
+		tool: "add_supply_item",
+		args: () => ({ name: "Milk", cargoId: key(98) }),
+		expectError: "not_found",
+		maxBytes: 1_200,
+		check: (_data, _ctx, envelope) => {
+			expect(
+				(envelope.error as { details?: { field?: string } }).details?.field,
+			).toBe("cargoId");
+		},
+	},
+	{
+		id: "add_supply_item:contained-milk",
+		tool: "add_supply_item",
+		args: () => ({ name: "milk", quantity: 1, unit: "l" }),
+		maxBytes: 1_000,
+	},
+	{
+		id: "add_supply_item:rice-vinegar",
+		tool: "add_supply_item",
+		args: () => ({ name: "E2E rice vinegar", quantity: 250, unit: "ml" }),
+		maxBytes: 1_000,
+	},
+	{
+		id: "add_supply_item:left-on-list",
+		tool: "add_supply_item",
+		args: () => ({ name: "E2E saffron", quantity: 1, unit: "g" }),
+		maxBytes: 1_000,
+	},
+	{
+		id: "mark_supply_purchased_bulk:phase5",
+		tool: "mark_supply_purchased_bulk",
+		args: (ctx) => ({
+			itemIds: [
+				record(ctx.data("add_supply_item:linked-milk")).id,
+				record(ctx.data("add_supply_item:contained-milk")).id,
+				record(ctx.data("add_supply_item:rice-vinegar")).id,
+				record(ctx.data("add_supply_item:left-on-list")).id,
+			],
+		}),
+		maxBytes: 1_500,
+		check: (data) => {
+			expect(record(data).updated).toBe(4);
+		},
+	},
+	{
+		id: "complete_supply_list:item-ids",
+		tool: "complete_supply_list",
+		args: (ctx) => ({
+			confirm: true,
+			// Item 12: only these; E2E saffron stays on the list.
+			itemIds: [
+				record(ctx.data("add_supply_item:linked-milk")).id,
+				record(ctx.data("add_supply_item:contained-milk")).id,
+				record(ctx.data("add_supply_item:rice-vinegar")).id,
+			],
+		}),
+		maxBytes: 4_000,
+		check: (data, ctx) => {
+			const reply = record(data);
+			expect(reply.docked).toBe(3);
+			expect(reply.skippedItemIds).toEqual([]);
+			const items = reply.items as Row[];
+			const milk = { id: ctx.ids.cargoMilkId, name: "Whole milk" };
+			expect(items).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						name: "Milk refill",
+						matchedBy: "linked_item",
+						mergedInto: milk,
+					}),
+					// Item 2: no vectors run here; the lexical tier docks it.
+					expect.objectContaining({
+						name: "milk",
+						matchedBy: "contained_name",
+						mergedInto: milk,
+					}),
+					// Items 3 and 4: Basmati rice is stocked, but this stays new,
+					// and a created line says matchedBy: null.
+					expect.objectContaining({
+						name: "E2E rice vinegar",
+						status: "created",
+						matchedBy: null,
+					}),
+				]),
+			);
+		},
+	},
+	{
+		id: "get_supply_list:saffron-left",
+		tool: "get_supply_list",
+		args: () => ({}),
+		maxBytes: 8_000,
+		check: (data) => {
+			expect(JSON.stringify(data)).toContain("E2E saffron");
+			expect(JSON.stringify(data)).not.toContain("E2E rice vinegar");
+		},
+	},
+	{
+		id: "search_ingredients:contained-milk",
+		tool: "search_ingredients",
+		args: () => ({ query: "milk" }),
+		maxBytes: 3_000,
+		check: (data, ctx) => {
+			// Item 2: found by name even with no vector for it.
+			const matches = record(data).matches as Row[];
+			expect(matches[0]).toMatchObject({
+				id: ctx.ids.cargoMilkId,
+				reason: "contained_name",
+				cookMatch: true,
+			});
+		},
+	},
+	{
+		id: "list_nutrition_matches:shape",
+		tool: "list_nutrition_matches",
+		args: () => ({}),
+		maxBytes: 3_000,
+		check: (data) => {
+			expect(Array.isArray(record(data).matches)).toBe(true);
+		},
+	},
+	{
+		id: "clear_nutrition_match:needs-confirm",
+		tool: "clear_nutrition_match",
+		args: () => ({ name: "Whole milk" }),
+		expectError: "invalid_input",
+		maxBytes: 1_200,
+	},
+	{
+		id: "update_diary_food:follow-old-id",
+		tool: "update_diary_food",
+		args: (ctx) => ({
+			// #20: the first intakeId, replaced by the move above.
+			intakeId: record(ctx.data("quick_eat_cargo:fuel-yesterday")).intakeId,
+			name: "Whole milk",
+			energyKcal: 130,
+			proteinG: 6.6,
+			carbsG: 9.6,
+			fatG: 7.2,
+			idempotencyKey: key(40),
+			operationKey: key(41),
+		}),
+		maxBytes: 1_500,
+		check: (data, ctx) => {
+			const moved = record(ctx.data("update_diary_food:move-to-today"));
+			const reply = record(data);
+			expect(reply.fuelEntryId).toBe(moved.fuelEntryId);
+			expect(reply.previousIntakeId).toBe(moved.intakeId);
+			expect(reply.replayed).toBe(false);
+		},
+	},
 ];

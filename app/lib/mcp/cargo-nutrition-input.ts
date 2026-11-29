@@ -65,11 +65,18 @@ function invalid(field: string, message: string): McpNutritionParse {
 
 function toNumber(value: unknown): number | undefined {
 	if (typeof value === "number") return value;
-	if (typeof value === "string" && value.trim() !== "") {
-		const n = Number(value);
-		return Number.isFinite(n) ? n : Number.NaN;
-	}
 	return Number.NaN;
+}
+
+/**
+ * A quoted number ("120") is refused, not coerced (#9 live-check gap 4):
+ * the caller learns to send JSON numbers instead of having a value silently
+ * reinterpreted.
+ */
+function quotedNumberMessage(field: string, value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	const shown = value.length > 20 ? `${value.slice(0, 20)}…` : value;
+	return `${field} must be a JSON number, not the string "${shown}". Send it without quotes (for example 120, not "120").`;
 }
 
 type NutrientFieldsResult =
@@ -123,6 +130,10 @@ function parseNutrientFields(
 				message: `${prefix}.${field} is required (${basis}). Send ${MCP_NUTRITION_REQUIRED_FIELDS.join(", ")}.`,
 			};
 		}
+		const quoted = quotedNumberMessage(`${prefix}.${field}`, value);
+		if (quoted) {
+			return { kind: "invalid", field: `${prefix}.${field}`, message: quoted };
+		}
 		const n = toNumber(value);
 		if (n === undefined || !Number.isFinite(n) || n < 0 || n > MAX_NUTRIENT) {
 			return {
@@ -138,6 +149,14 @@ function parseNutrientFields(
 		if (value === undefined || value === null) {
 			out[field] = null;
 			continue;
+		}
+		const quotedOptional = quotedNumberMessage(`${prefix}.${field}`, value);
+		if (quotedOptional) {
+			return {
+				kind: "invalid",
+				field: `${prefix}.${field}`,
+				message: quotedOptional,
+			};
 		}
 		const n = toNumber(value);
 		if (n === undefined || !Number.isFinite(n) || n < 0 || n > MAX_NUTRIENT) {
@@ -198,6 +217,11 @@ export function parseMcpCargoNutrition(raw: unknown): McpNutritionParse {
 
 	let gramsPerUnit: number | null = null;
 	if (values.gramsPerUnit !== undefined && values.gramsPerUnit !== null) {
+		const quoted = quotedNumberMessage(
+			"nutrition.gramsPerUnit",
+			values.gramsPerUnit,
+		);
+		if (quoted) return invalid("nutrition.gramsPerUnit", quoted);
 		const n = toNumber(values.gramsPerUnit);
 		if (
 			n === undefined ||
@@ -322,6 +346,25 @@ export const McpMealNutritionOverrideField = z.preprocess(
 
 export const MCP_MEAL_NUTRITION_OVERRIDE_DESCRIPTION =
 	"Optional. Set the Meal's nutrition per serving yourself (e.g. from the recipe's own label) instead of the totals computed from Ingredients. Required: energyKcal, proteinG, fatG, carbG; optional fiberG, sugarG, satFatG, sodiumMg, saltG. Kept when Ingredients or Cargo change. Pass null to go back to computed totals; omit to leave it as is.";
+
+export type UpdateMealOverridePick =
+	| { kind: "top" | "nested" | "none"; raw: unknown }
+	| { kind: "conflict" };
+
+/**
+ * update_meal accepts nutritionOverride at the top level or inside `meal`
+ * (1.11.49 live-check gap 2: the nested one was silently ignored). Both at
+ * once is a conflict the caller must fix.
+ */
+export function pickUpdateMealNutritionOverride(
+	top: unknown,
+	nested: unknown,
+): UpdateMealOverridePick {
+	if (top !== undefined && nested !== undefined) return { kind: "conflict" };
+	if (top !== undefined) return { kind: "top", raw: top };
+	if (nested !== undefined) return { kind: "nested", raw: nested };
+	return { kind: "none", raw: undefined };
+}
 
 /** Read update_meal's nutritionOverride parse result. */
 export function readMcpMealNutritionOverride(

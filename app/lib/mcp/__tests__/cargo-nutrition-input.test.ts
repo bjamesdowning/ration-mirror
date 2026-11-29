@@ -114,12 +114,28 @@ describe("parseMcpMealNutritionOverride", () => {
 			calories: 540,
 			protein: 32,
 			fatG: 18,
-			carbsG: "61",
+			carbsG: 61,
 		});
 		expect(out).toMatchObject({
 			kind: "set",
 			perServing: { energyKcal: 540, proteinG: 32, fatG: 18, carbG: 61 },
 		});
+	});
+
+	it("refuses a quoted number and names the field (no silent coercion)", () => {
+		const out = parseMcpMealNutritionOverride({
+			energyKcal: "120",
+			proteinG: 3,
+			fatG: 1,
+			carbG: 20,
+		});
+		expect(out).toMatchObject({
+			kind: "invalid",
+			field: "nutritionOverride.energyKcal",
+		});
+		expect((out as { message: string }).message).toContain(
+			'not the string "120"',
+		);
 	});
 
 	it("null clears", () => {

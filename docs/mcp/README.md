@@ -238,13 +238,13 @@ Anything else changes nothing and returns `requiresDisambiguation: true`, `candi
 
 | Code | When |
 |------|------|
-| `low_coverage` | Meal: less than 80% of the ingredient weight has nutrition data, not counting negligible-calorie lines (current snapshot only). Not raised when only negligible lines are unmatched. |
+| `low_coverage` | Meal: less than 80% of the ingredient weight has nutrition data, not counting negligible-calorie lines when their weight can be worked out (current snapshot only). Not raised when only negligible lines are unmatched. |
 | `unmatched_ingredients` | Meal: required ingredients with no nutrition match, other than negligible-calorie lines (first three named). |
 | `servings_default_high_kcal` | Meal: servings is 1 and per-serving energy is over 1500 kcal, so it may be the whole batch. |
 | `salt_without_sodium` | Meal or Cargo: the recipe or item has salt but sodium is missing or 0. |
 | `per100g_energy_too_high` | Cargo: more than 900 kcal per 100 g (pure fat is about 884–900). |
 | `per100g_macros_over_100g` | Cargo: protein + fat + carbs add up to more than 100 g per 100 g. |
-| `per100g_energy_macro_mismatch` | Cargo: kcal per 100 g is far from 4/4/9 kcal per gram of protein, carbs and fat (outside 0.6–1.5× and more than 60 kcal apart). |
+| `per100g_energy_macro_mismatch` | Cargo: kcal per 100 g is far from 4/4/9 kcal per gram of protein, carbs and fat (outside 0.6–1.5× and more than 60 kcal apart). Skipped when all three macros are 0, which older rows use for "unknown". |
 | `per_serving_equals_stock` | Cargo: per-serving energy equals the whole stock (500 g or more), so the serving is probably the pack. |
 | `high_kcal_entry` | Intake: more than 1500 kcal per serving in one entry. |
 | `high_portion_mass` | Intake: more than 1500 g (or ml) in one entry. |

@@ -341,6 +341,8 @@ describe("negligible-calorie ingredients (#16 follow-up)", () => {
 		});
 		expect(codes(warnings)).toEqual(["low_coverage", "unmatched_ingredients"]);
 		expect(warnings[0]?.message).toContain("40%");
+		// Grams are unknown, so nothing was taken out and the message says so.
+		expect(warnings[0]?.message).not.toContain("not counting");
 	});
 });
 
@@ -387,5 +389,13 @@ describe("cargo per-100 g plausibility (#16 follow-up)", () => {
 
 	it("skips the macro checks when macros are missing", () => {
 		expect(cargoNutritionWarnings(item({ energyKcal: 500 }))).toEqual([]);
+	});
+
+	it("does not call all-zero macros a mismatch (unknown on older rows)", () => {
+		expect(
+			cargoNutritionWarnings(
+				item({ energyKcal: 250, proteinG: 0, fatG: 0, carbG: 0 }),
+			),
+		).toEqual([]);
 	});
 });

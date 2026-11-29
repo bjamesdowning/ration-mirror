@@ -281,17 +281,14 @@ export function mealNutritionWarnings(
 		: null;
 
 	const rawCoverage = finite(nutrition.coverage);
-	const coverage =
-		rawCoverage == null
-			? null
-			: lines
-				? coverageWithoutNegligible(rawCoverage, attributions ?? [], lines)
-				: rawCoverage;
+	const adjusted =
+		rawCoverage != null && lines
+			? coverageWithoutNegligible(rawCoverage, attributions ?? [], lines)
+			: null;
+	const coverage = adjusted ?? rawCoverage;
 	if (current && coverage != null && coverage < LOW_COVERAGE_THRESHOLD) {
 		const note =
-			lines && lines.negligibleUnmatched.length > 0
-				? " (not counting water, salt, spices and herbs)"
-				: "";
+			adjusted != null ? " (not counting water, salt, spices and herbs)" : "";
 		warnings.push({
 			code: "low_coverage",
 			message: `Only ${Math.round(coverage * 100)}% of the ingredient weight${note} has nutrition data, so these numbers are likely too low.`,
@@ -379,23 +376,24 @@ function classifyIngredientLines(
  * Coverage is matched mass / total convertible mass. Take the mass of
  * negligible unmatched lines out of the total. When every unmatched line is
  * negligible, nothing that matters is missing, so coverage counts as full.
- * When the masses cannot be worked out, the stored value is kept.
+ * Null when nothing was taken out (no negligible lines, or the masses cannot
+ * be worked out); the stored value is then used as is.
  */
 function coverageWithoutNegligible(
 	coverage: number,
 	attributions: readonly unknown[],
 	lines: IngredientLines,
-): number {
-	if (lines.negligibleUnmatched.length === 0) return coverage;
+): number | null {
+	if (lines.negligibleUnmatched.length === 0) return null;
 	if (lines.unmatched.length === 0) return 1;
-	if (coverage <= 0) return coverage;
+	if (coverage <= 0) return null;
 	let matchedMass = 0;
 	for (const row of attributions) {
 		const grams = isRecord(row) ? finite(row.grams) : null;
-		if (grams == null) return coverage;
+		if (grams == null) return null;
 		matchedMass += grams;
 	}
-	if (matchedMass <= 0) return coverage;
+	if (matchedMass <= 0) return null;
 	const totalMass = matchedMass / coverage;
 	let negligibleMass = 0;
 	for (const line of lines.negligibleUnmatched) {
@@ -408,6 +406,7 @@ function coverageWithoutNegligible(
 		);
 		if (grams != null && grams > 0) negligibleMass += grams;
 	}
+	if (negligibleMass <= 0) return null;
 	const rest = totalMass - negligibleMass;
 	if (rest <= matchedMass) return 1;
 	return matchedMass / rest;
@@ -509,7 +508,9 @@ function per100gWarnings(per100g: UnknownRecord): NutritionWarning[] {
 	) {
 		const estimate = 4 * protein + 4 * carbs + 9 * fat;
 		const ratio = estimate / kcal;
+		// All-zero macros usually mean "unknown" on older rows, not a clash.
 		if (
+			estimate > 0 &&
 			Math.abs(estimate - kcal) > ENERGY_MACRO_MIN_GAP_KCAL &&
 			(ratio < ENERGY_MACRO_RATIO_LOW || ratio > ENERGY_MACRO_RATIO_HIGH)
 		) {

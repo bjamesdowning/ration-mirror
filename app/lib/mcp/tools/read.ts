@@ -69,6 +69,7 @@ import {
 	STOCK_NAME_MATCH_THRESHOLD,
 } from "../name-match";
 import {
+	agentCargoNutrition,
 	cargoNutritionWarnings,
 	mealNutritionWarnings,
 	withNutritionWarnings,
@@ -627,7 +628,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 					expiresAt: item.expiresAt,
 					...(item.nutrition
 						? {
-								nutrition: item.nutrition,
+								nutrition: agentCargoNutrition(item.nutrition),
 								...withNutritionWarnings(cargoNutritionWarnings(item)),
 							}
 						: {}),

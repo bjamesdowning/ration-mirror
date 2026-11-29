@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	cargoNutritionWarnings,
 	intakeNutritionWarnings,
+	isNegligibleCalorieIngredient,
 	mealNutritionWarnings,
 	withNutritionWarnings,
 } from "../nutrition-warnings";
@@ -34,8 +35,9 @@ describe("mealNutritionWarnings (#16)", () => {
 			"salt_without_sodium",
 		]);
 		expect(warnings[0]?.message).toContain("50%");
-		// Optional coriander is not listed.
-		expect(warnings[1]?.message).toContain("kidney beans, salt;");
+		// Optional coriander is not listed; salt has negligible calories.
+		expect(warnings[1]?.message).toContain("for kidney beans;");
+		expect(warnings[1]?.message).not.toContain("salt");
 		expect(warnings[1]?.message).not.toContain("coriander");
 	});
 
@@ -213,5 +215,177 @@ describe("withNutritionWarnings", () => {
 		expect(
 			withNutritionWarnings([{ code: "low_coverage", message: "x" }]),
 		).toEqual({ nutritionWarnings: [{ code: "low_coverage", message: "x" }] });
+	});
+});
+
+describe("negligible-calorie ingredients (#16 follow-up)", () => {
+	it.each([
+		"water",
+		"Cold water",
+		"salt",
+		"a pinch of sea salt",
+		"salt and pepper",
+		"black pepper",
+		"freshly ground black pepper",
+		"baking powder",
+		"baking soda",
+		"bicarbonate of soda",
+		"ground cumin",
+		"smoked paprika",
+		"dried oregano",
+		"fresh basil leaves",
+		"bay leaves",
+		"cream of tartar",
+		"vanilla extract",
+	])("treats %s as negligible", (name) => {
+		expect(isNegligibleCalorieIngredient(name)).toBe(true);
+	});
+
+	it.each([
+		"pepper",
+		"red pepper",
+		"bell peppers",
+		"sweet pepper",
+		"ice cream",
+		"coconut water",
+		"salted butter",
+		"kidney beans",
+		"garlic",
+		"",
+	])("does not treat %s as negligible", (name) => {
+		expect(isNegligibleCalorieIngredient(name)).toBe(false);
+	});
+
+	it("does not flag coverage when only negligible lines are unmatched", () => {
+		const warnings = mealNutritionWarnings({
+			nutrition: {
+				perServing: { energyKcal: 400, sodiumMg: 300 },
+				coverage: 0.3,
+				attributions: [{ ingredientIndex: 0, grams: 300 }],
+			},
+			nutritionStatus: "current",
+			servings: 4,
+			ingredients: [
+				{ ingredientName: "red lentils", orderIndex: 0 },
+				{ ingredientName: "water", quantity: 700, unit: "ml", orderIndex: 1 },
+				{ ingredientName: "salt", quantity: 1, unit: "tsp", orderIndex: 2 },
+				{
+					ingredientName: "ground cumin",
+					quantity: 1,
+					unit: "tsp",
+					orderIndex: 3,
+				},
+			],
+		});
+		expect(warnings).toEqual([]);
+	});
+
+	it("takes negligible weight out of coverage when a real line is missing", () => {
+		// 300 g matched of 1300 g: 700 ml water, 300 g carrots unmatched.
+		const warnings = mealNutritionWarnings({
+			nutrition: {
+				perServing: { energyKcal: 400, sodiumMg: 300 },
+				coverage: 300 / 1300,
+				attributions: [{ ingredientIndex: 0, grams: 300 }],
+			},
+			nutritionStatus: "current",
+			servings: 4,
+			ingredients: [
+				{ ingredientName: "red lentils", orderIndex: 0 },
+				{ ingredientName: "water", quantity: 700, unit: "ml", orderIndex: 1 },
+				{ ingredientName: "carrots", quantity: 300, unit: "g", orderIndex: 2 },
+			],
+		});
+		expect(codes(warnings)).toEqual(["low_coverage", "unmatched_ingredients"]);
+		// 300 / (1300 - 700) = 50%, not 23%.
+		expect(warnings[0]?.message).toContain("50%");
+		expect(warnings[0]?.message).toContain("not counting water");
+		expect(warnings[1]?.message).toBe(
+			"No nutrition match for carrots; they add nothing to these numbers.",
+		);
+	});
+
+	it("clears low coverage once negligible weight is out", () => {
+		// 900 g matched of 2000 g; 1000 ml water and 100 g carrots unmatched.
+		const warnings = mealNutritionWarnings({
+			nutrition: {
+				perServing: { energyKcal: 400, sodiumMg: 300 },
+				coverage: 0.45,
+				attributions: [{ ingredientIndex: 0, grams: 900 }],
+			},
+			nutritionStatus: "current",
+			servings: 4,
+			ingredients: [
+				{ ingredientName: "chickpeas", orderIndex: 0 },
+				{ ingredientName: "water", quantity: 1, unit: "l", orderIndex: 1 },
+				{ ingredientName: "carrots", quantity: 100, unit: "g", orderIndex: 2 },
+			],
+		});
+		expect(codes(warnings)).toEqual(["unmatched_ingredients"]);
+	});
+
+	it("keeps the stored coverage when matched grams are unknown", () => {
+		const warnings = mealNutritionWarnings({
+			nutrition: {
+				perServing: { energyKcal: 400, sodiumMg: 300 },
+				coverage: 0.4,
+				attributions: [{ ingredientIndex: 0 }],
+			},
+			nutritionStatus: "current",
+			servings: 4,
+			ingredients: [
+				{ ingredientName: "chickpeas", orderIndex: 0 },
+				{ ingredientName: "water", quantity: 1, unit: "l", orderIndex: 1 },
+				{ ingredientName: "carrots", quantity: 100, unit: "g", orderIndex: 2 },
+			],
+		});
+		expect(codes(warnings)).toEqual(["low_coverage", "unmatched_ingredients"]);
+		expect(warnings[0]?.message).toContain("40%");
+	});
+});
+
+describe("cargo per-100 g plausibility (#16 follow-up)", () => {
+	const item = (per100g: Record<string, number>) => ({
+		name: "Mystery spread",
+		quantity: 200,
+		unit: "g",
+		nutrition: { source: "user_override", per100g },
+	});
+
+	it("flags 5000 kcal and 90/90/90 g per 100 g", () => {
+		const warnings = cargoNutritionWarnings(
+			item({ energyKcal: 5000, proteinG: 90, fatG: 90, carbG: 90 }),
+		);
+		expect(codes(warnings)).toEqual([
+			"per100g_energy_too_high",
+			"per100g_macros_over_100g",
+			"per100g_energy_macro_mismatch",
+		]);
+		expect(warnings[0]?.message).toContain("5000 kcal per 100 g");
+		expect(warnings[1]?.message).toContain("270 g per 100 g");
+	});
+
+	it("accepts real foods at the edges", () => {
+		// Olive oil, sugar, peanut butter, whey isolate, cucumber.
+		for (const per100g of [
+			{ energyKcal: 884, proteinG: 0, fatG: 100, carbG: 0 },
+			{ energyKcal: 387, proteinG: 0, fatG: 0, carbG: 100 },
+			{ energyKcal: 588, proteinG: 25, fatG: 50, carbG: 20 },
+			{ energyKcal: 370, proteinG: 90, fatG: 1, carbG: 2 },
+			{ energyKcal: 15, proteinG: 0.7, fatG: 0.1, carbG: 3.6 },
+		]) {
+			expect(cargoNutritionWarnings(item(per100g))).toEqual([]);
+		}
+	});
+
+	it("flags kcal that does not fit the macros", () => {
+		const warnings = cargoNutritionWarnings(
+			item({ energyKcal: 50, proteinG: 20, fatG: 20, carbG: 20 }),
+		);
+		expect(codes(warnings)).toEqual(["per100g_energy_macro_mismatch"]);
+	});
+
+	it("skips the macro checks when macros are missing", () => {
+		expect(cargoNutritionWarnings(item({ energyKcal: 500 }))).toEqual([]);
 	});
 });

@@ -143,6 +143,23 @@ describe("server instructions and guide (#21)", () => {
 	});
 });
 
+describe("ration://guide reads (Chef 1.12.1 F9)", () => {
+	it("is listed and returns the guide text", async () => {
+		const client = await connectedClient(allOff);
+		try {
+			const { resources } = await client.listResources();
+			expect(resources.map((r) => r.uri)).toContain("ration://guide");
+			const read = await client.readResource({ uri: "ration://guide" });
+			const text = read.contents
+				.map((c) => ("text" in c ? String(c.text) : ""))
+				.join("");
+			expect(text).toBe(MCP_GUIDE_MARKDOWN);
+		} finally {
+			await client.close();
+		}
+	});
+});
+
 describe("stale tool lists (Chef 1.12.1 F8)", () => {
 	it("instructions, guide and get_context point at versions.toolsList", async () => {
 		expect(MCP_SERVER_INSTRUCTIONS).toContain("get_context.versions.toolsList");

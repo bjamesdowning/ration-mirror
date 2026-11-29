@@ -73,6 +73,8 @@ export async function action({ request, context }: Route.ActionArgs) {
 					flagContext,
 					{
 						allowAiEstimate,
+						// Scan review: a person checks these numbers before saving.
+						acceptMediumMatch: true,
 						organizationId,
 						userId,
 					},

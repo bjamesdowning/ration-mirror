@@ -26,6 +26,7 @@ import {
 	toSupportedUnit,
 } from "~/lib/units";
 import {
+	hasAllCoreMacros,
 	type ResolveCargoNutritionOptions,
 	resolveAndBuildCargoNutrition,
 } from "./cargo-nutrition.server";
@@ -119,6 +120,8 @@ export async function maybeResolveCargoNutrition(
 		allowAiEstimate,
 		organizationId: opts?.organizationId,
 		userId: opts?.userId,
+		acceptMediumMatch: opts?.acceptMediumMatch,
+		onOutcome: opts?.onOutcome,
 	});
 }
 
@@ -494,15 +497,20 @@ export async function recomputeAndStoreMealNutrition(
 				// Meal aggregates must stay fail-closed — medium is for scan review only.
 				requireAutoAccept: true,
 			});
+			// A profile missing a core macro is unknown, not 0: leave the
+			// Ingredient unmatched so coverage drops instead of under-counting.
+			const complete = resolved
+				? hasAllCoreMacros(resolved.nutrientsPer100g)
+				: false;
 			return {
 				name: ing.ingredientName,
 				quantity: ing.quantity,
 				unit: (unit ?? ing.unit) as SupportedUnit | null,
-				// Meal aggregate still uses legacy numeric macros; null cores → 0 at this boundary.
-				nutrientsPer100g: resolved
-					? projectNullableValuesToLegacy(resolved.nutrientsPer100g)
-					: null,
-				fdcId: resolved?.fdcId ?? null,
+				nutrientsPer100g:
+					resolved && complete
+						? projectNullableValuesToLegacy(resolved.nutrientsPer100g)
+						: null,
+				fdcId: complete ? (resolved?.fdcId ?? null) : null,
 				source: "usda" as NutritionSource,
 			};
 		},

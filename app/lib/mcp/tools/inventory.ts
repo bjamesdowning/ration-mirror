@@ -53,6 +53,7 @@ import {
 	type McpToolsEnv,
 	registerSharedMcpTool,
 } from "../tool-runtime";
+import { createNutritionMatchToolDefs } from "./nutrition-match";
 
 const CARGO_QTY_MIN0 = z
 	.number()
@@ -109,7 +110,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "add_cargo_item",
 			description:
-				"Add a single Cargo item. Skips fuzzy Vectorize merge (no Ration credits). Exact-name merge still applies. For 2+ items or a receipt/list, use preview_inventory_import → apply_inventory_import instead. Quantity must be greater than 0. Optional nutrition is per 100 g (or 100 ml): energyKcal, proteinG, fatG, carbG required; fiberG, sugarG, satFatG, sodiumMg, saltG optional; gramsPerUnit for counted items. Never send per-serving or package totals. When nutrition is omitted, USDA is matched from the name; only a high-confidence match attaches numbers, otherwise item.nutritionWarnings has low_confidence or no_nutrition and you can fix it with search_foods → set_nutrition_match. Implausible nutrition is saved as given and flagged in item.nutritionWarnings; confirm those numbers with the person. A bad field returns invalid_input naming it.",
+				"Add a single Cargo item. Skips fuzzy Vectorize merge (no Ration credits). Exact-name merge still applies. For 2+ items or a receipt/list, use preview_inventory_import → apply_inventory_import instead. Quantity must be greater than 0. Optional nutrition is per 100 g (or 100 ml): energyKcal, proteinG, fatG, carbG required; fiberG, sugarG, satFatG, sodiumMg, saltG optional; gramsPerUnit for counted items. Never send per-serving or package totals. When nutrition is omitted, USDA is matched from the name; only a high-confidence match with all four core macros attaches numbers. Otherwise the item is saved without nutrition and item.nutritionWarnings has low_confidence (a weaker USDA candidate exists; its description is in the message) or no_nutrition; fix it with search_foods → set_nutrition_match, or send nutrition per 100 g. Implausible nutrition is saved as given and flagged in item.nutritionWarnings; confirm those numbers with the person. A bad field returns invalid_input naming it.",
 			inputSchema: z.object({
 				name: z.string().min(1),
 				quantity: z
@@ -845,6 +846,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 				});
 			},
 		}),
+		...createNutritionMatchToolDefs(env),
 	];
 }
 

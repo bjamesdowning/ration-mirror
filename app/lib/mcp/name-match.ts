@@ -303,3 +303,62 @@ function byName<T extends { name: string }>(rows: readonly T[]): T[] {
 		.slice()
 		.sort((a, b) => foldStockName(a.name).localeCompare(foldStockName(b.name)));
 }
+
+export type IngredientSearchReason =
+	| "exact_name"
+	| "semantic_match"
+	| "name_disagrees"
+	| "below_cook_threshold";
+
+export type RankedIngredientHit<T> = T & {
+	matchScore: number;
+	cookMatch: boolean;
+	reason: IngredientSearchReason;
+};
+
+/**
+ * Order search_ingredients results (#33): an exact pantry name first, then
+ * semantic hits by score (highest first). cookMatch needs both the cook
+ * threshold and name agreement (`stockNamesAgree`), so "rice" never reports
+ * "Rice vinegar" as a cook match. Each hit carries the reason.
+ */
+export function rankIngredientSearchHits<
+	T extends { id: string; name: string },
+>(
+	query: string,
+	exact: T | null | undefined,
+	hits: ReadonlyArray<{ row: T; score: number }>,
+	topK: number,
+	cookThreshold: number = STOCK_NAME_MATCH_THRESHOLD,
+): Array<RankedIngredientHit<T>> {
+	const out: Array<RankedIngredientHit<T>> = [];
+	if (exact) {
+		out.push({
+			...exact,
+			matchScore: 1,
+			cookMatch: true,
+			reason: "exact_name",
+		});
+	}
+	const ranked = sortByScoreDesc(
+		hits
+			.filter((hit) => hit.row.id !== exact?.id && Number.isFinite(hit.score))
+			.map((hit) => ({ ...hit })),
+	);
+	for (const hit of ranked) {
+		const agrees = stockNamesAgree(query, hit.row.name);
+		const reason: IngredientSearchReason =
+			hit.score < cookThreshold
+				? "below_cook_threshold"
+				: agrees
+					? "semantic_match"
+					: "name_disagrees";
+		out.push({
+			...hit.row,
+			matchScore: hit.score,
+			cookMatch: reason === "semantic_match",
+			reason,
+		});
+	}
+	return out.slice(0, topK);
+}

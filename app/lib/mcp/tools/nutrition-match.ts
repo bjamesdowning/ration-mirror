@@ -31,7 +31,7 @@ export function createNutritionMatchToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "search_foods",
 			description:
-				"List USDA foods for a name so the person can pick the right one, for example after add_cargo_item returned a low_confidence or no_nutrition warning. Read-only. Each candidate has fdcId, description, matchScore (0-1, best first), per100g values (null when USDA does not list a value) and complete (all of energyKcal, proteinG, fatG, carbG known). Pass the chosen fdcId to set_nutrition_match.",
+				"List USDA foods for a name so the person can pick the right one, for example after add_cargo_item returned a low_confidence or no_nutrition warning. Read-only. Each candidate has fdcId, description, matchScore (0-1, best first), per100g values (null when USDA does not list a value) and complete (all of energyKcal, proteinG, fatG, carbG known). Foods with none of those four values are left out. Pass the chosen fdcId to set_nutrition_match; the item then gets per100g, and perServing for one USDA household serving (nutrition.serving says its grams).",
 			inputSchema: z.object({
 				query: z
 					.string()

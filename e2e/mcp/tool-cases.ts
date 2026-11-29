@@ -1018,7 +1018,7 @@ export const TOOL_CASES: ToolCase[] = [
 		check: (_data, _ctx, envelope) => {
 			expect(
 				(envelope.error as { details?: { field?: string } }).details?.field,
-			).toBe("nutrition.carbG");
+			).toBe("nutrition.carbsG");
 		},
 	},
 	{
@@ -1098,12 +1098,12 @@ export const TOOL_CASES: ToolCase[] = [
 				],
 				tags: [],
 			},
-			nutritionOverride: { energyKcal: 410, proteinG: 12, fatG: 9, carbG: 68 },
+			nutritionOverride: { energyKcal: 410, proteinG: 12, fatG: 9, carbsG: 68 },
 		}),
 		maxBytes: 3_000,
 		check: (data) => {
 			const nutrition = record(record(data).nutrition);
-			expect(nutrition.source).toBe("user_override");
+			expect(nutrition.source).toBe("meal_override");
 			expect(record(nutrition.perServing).energyKcal).toBe(410);
 		},
 	},
@@ -1127,7 +1127,7 @@ export const TOOL_CASES: ToolCase[] = [
 		maxBytes: 3_000,
 		check: (data) => {
 			const nutrition = record(data).nutrition as Row | undefined;
-			expect(nutrition?.source).not.toBe("user_override");
+			expect(nutrition?.source).not.toBe("meal_override");
 		},
 	},
 	{
@@ -1172,14 +1172,14 @@ export const TOOL_CASES: ToolCase[] = [
 					energyKcal: 390,
 					proteinG: 11,
 					fatG: 8,
-					carbG: 66,
+					carbsG: 66,
 				},
 			},
 		}),
 		maxBytes: 3_000,
 		check: (data) => {
 			const nutrition = record(record(data).nutrition);
-			expect(nutrition.source).toBe("user_override");
+			expect(nutrition.source).toBe("meal_override");
 			expect(record(nutrition.perServing).energyKcal).toBe(390);
 		},
 	},
@@ -1199,7 +1199,7 @@ export const TOOL_CASES: ToolCase[] = [
 				tags: [],
 				nutritionOverride: null,
 			},
-			nutritionOverride: { energyKcal: 390, proteinG: 11, fatG: 8, carbG: 66 },
+			nutritionOverride: { energyKcal: 390, proteinG: 11, fatG: 8, carbsG: 66 },
 		}),
 		expectError: "invalid_input",
 		maxBytes: 1_500,
@@ -1232,7 +1232,7 @@ export const TOOL_CASES: ToolCase[] = [
 			// is off in this suite, so the recomputed value is null here.
 			expect(record(data)).toHaveProperty("nutrition");
 			const nutrition = record(data).nutrition as Row | null;
-			expect(nutrition?.source).not.toBe("user_override");
+			expect(nutrition?.source).not.toBe("meal_override");
 		},
 	},
 	// 1.11.49 live-check gap 4: "120" was silently coerced to 120.

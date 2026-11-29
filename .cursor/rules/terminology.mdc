@@ -7,7 +7,12 @@ One term, one meaning, everywhere across the codebase:
 - **Galley** — The meal planning section/page. Not "Meals page".
 - **Meal** — A single cookable recipe with ingredients. Not "Recipe".
 - **Ingredient** — A component of a Meal (references a Cargo item). Use only in meal context.
+- **Manifest** — The week's plan of Meals by date and slot. Not "Meal plan".
 - **Supply** — The shopping list section. Not "Grocery".
 - **Supply List** — A shopping list. Not "Grocery list".
 - **Supply Item** — An entry on a supply list. Not "Grocery item".
+- **Dock** — Moving purchased Supply Items into Cargo. Not "Check out" or "Restock".
+- **Daily Fuel** — The person's own record of what they ate, with goals. Not "Food diary" or "Food log".
+- **Fuel entry** — One eaten food in Daily Fuel. Its `fuelEntryId` stays the same across edits; `intakeId` names one stored version. Not "Intake" or "Diary entry" in user-facing text.
+- **Fuel day** — The calendar day a Fuel entry counts toward, in the person's time zone.
 - **Item** — Generic, acceptable in context (e.g., "Add Item" on Cargo page).

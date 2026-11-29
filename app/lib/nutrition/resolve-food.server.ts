@@ -16,11 +16,14 @@ import {
 } from "./match-ledger.server";
 import { classifyOrgLedgerDecision } from "./org-ledger-gate";
 import {
+	FOOD_MATCH_ACCEPT_THRESHOLD,
 	type FoodMatchCandidate,
 	fragileHeadForPrimaryPrefix,
 	mergeFoodMatchCandidates,
+	normalizeFoodMatchScore,
 	pickBestFoodMatch,
 	primaryPrefixLikePatterns,
+	scoreFoodMatch,
 } from "./rank-food-match";
 import type {
 	NullableNutrientValues,
@@ -101,6 +104,27 @@ export async function resolveFoodName(
 	const requireAutoAccept = opts?.requireAutoAccept === true;
 	const writeLedger = opts?.writeLedger !== false && !!opts?.organizationId;
 
+	// A person's own pick (set_nutrition_match, barcode) beats the curated
+	// alias and every automatic tier for their Galley.
+	const decision = opts?.organizationId
+		? await readOrgMatchDecision(env, opts.organizationId, normalized)
+		: null;
+	if (
+		decision?.fdcId != null &&
+		(decision.decisionSource === "user" ||
+			decision.decisionSource === "barcode")
+	) {
+		const hydrated = await hydrateFdcId(env, decision.fdcId, {
+			matchQuality: decision.matchQuality ?? "verified",
+			autoAccept: true,
+			method: decision.decisionSource === "user" ? "user" : "org_ledger",
+		});
+		if (hydrated) {
+			emitNutritionResolve("hit");
+			return hydrated;
+		}
+	}
+
 	const alias = await lookupFoodAlias(env, normalized);
 	if (alias) {
 		const hydrated = await hydrateFdcId(env, alias.fdcId, {
@@ -115,11 +139,6 @@ export async function resolveFoodName(
 	}
 
 	if (opts?.organizationId) {
-		const decision = await readOrgMatchDecision(
-			env,
-			opts.organizationId,
-			normalized,
-		);
 		if (decision) {
 			const gate = classifyOrgLedgerDecision(decision, requireAutoAccept);
 			if (gate === "miss") {
@@ -423,6 +442,84 @@ export async function filterCandidatesPresentInDb(
 		}
 	}
 	return candidates.filter((c) => present.has(c.fdcId));
+}
+
+export type FoodSearchCandidate = {
+	fdcId: number;
+	description: string;
+	dataType: string | null;
+	/** Ranker score normalised to 0–1 (1 = best). */
+	matchScore: number;
+	/** Per-100 g values; a null core macro means USDA does not list it. */
+	per100g: NullableNutrientValues;
+};
+
+/**
+ * Ranked USDA candidates for a food name (read-only: no ledger, no cache
+ * writes). Used by search_foods so a person can pick the right food.
+ */
+export async function searchFoodCandidates(
+	env: Env,
+	name: string,
+	limit = 5,
+): Promise<FoodSearchCandidate[]> {
+	const db = env.NUTRITION_DB;
+	if (!db) return [];
+	const normalized = normalizeForMatch(name);
+	if (!normalized) return [];
+	const fetched = await fetchFtsCandidates(db, normalized);
+	if (!fetched.ok) return [];
+	const scored = fetched.candidates
+		.map((c) => ({ ...c, score: scoreFoodMatch(normalized, c.description) }))
+		.filter((c) => c.score >= FOOD_MATCH_ACCEPT_THRESHOLD)
+		.sort((a, b) => b.score - a.score || a.fdcId - b.fdcId)
+		.slice(0, limit);
+	if (scored.length === 0) return [];
+	const placeholders = scored.map(() => "?").join(", ");
+	let rows: Array<FoodNutrientRow> = [];
+	try {
+		const result = await db
+			.prepare(
+				`SELECT f.fdc_id, f.description, f.data_type,
+          n.energy_kcal, n.protein_g, n.fat_g, n.carb_g,
+          n.fiber_g, n.sugar_g, n.sat_fat_g, n.sodium_mg, n.salt_g,
+          n.energy_nutrient_id, n.salt_derivation
+         FROM food f
+         JOIN food_nutrient n ON n.fdc_id = f.fdc_id
+         WHERE f.fdc_id IN (${placeholders})`,
+			)
+			.bind(...scored.map((c) => c.fdcId))
+			.all<FoodNutrientRow>();
+		rows = result.results ?? [];
+	} catch {
+		return [];
+	}
+	const byId = new Map(rows.map((r) => [r.fdc_id, r]));
+	return scored.flatMap((c) => {
+		const row = byId.get(c.fdcId);
+		if (!row) return [];
+		return [
+			{
+				fdcId: c.fdcId,
+				description: row.description,
+				dataType: row.data_type,
+				matchScore: Math.round(normalizeFoodMatchScore(c.score) * 1000) / 1000,
+				per100g: rowToNutrients(row),
+			},
+		];
+	});
+}
+
+/** Hydrate a USDA food a person picked (set_nutrition_match). */
+export async function hydrateUserChosenFood(
+	env: Env,
+	fdcId: number,
+): Promise<ResolvedFood | null> {
+	return hydrateFdcId(env, fdcId, {
+		matchQuality: "verified",
+		autoAccept: true,
+		method: "user",
+	});
 }
 
 async function hydrateFdcId(

@@ -10,6 +10,7 @@ import {
 import type { McpToolContext } from "../app/lib/mcp/auth";
 import { authenticateMcp, MCP_AUTH_ERRORS } from "../app/lib/mcp/auth";
 import { registerTools } from "../app/lib/mcp/tools";
+import { anonymousToolsListFingerprint } from "../app/lib/mcp/tools-fingerprint";
 import {
 	enforceMcpRequestLimits,
 	resolveMcpClientIp,
@@ -104,12 +105,17 @@ export default {
 				if (url.pathname === MCP_SERVER_CARD_PATH) {
 					// Same document as the main app's /.well-known/mcp/server-card.json.
 					return withMcpCors(
-						Response.json(buildMcpServerCard(appOriginRequest(url)), {
-							headers: {
-								...MCP_CORS_HEADERS,
-								"Cache-Control": "public, max-age=3600",
+						Response.json(
+							buildMcpServerCard(appOriginRequest(url), {
+								toolsListFingerprint: await anonymousToolsListFingerprint(env),
+							}),
+							{
+								headers: {
+									...MCP_CORS_HEADERS,
+									"Cache-Control": "public, max-age=3600",
+								},
 							},
-						}),
+						),
 					);
 				}
 

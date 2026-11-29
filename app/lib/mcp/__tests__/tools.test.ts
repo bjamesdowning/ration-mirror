@@ -1161,7 +1161,13 @@ describe("MCP tools", () => {
 				"org-test-123",
 				"list-1",
 				expect.anything(),
-				{ itemIds: [itemId] },
+				expect.objectContaining({
+					itemIds: [itemId],
+					// Chef 1.12.1 F1: a key derived from itemIds when none is sent.
+					operationKey: expect.stringMatching(
+						/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+					),
+				}),
 			);
 			expect(data.items[0]).toMatchObject({
 				matchedBy: null,

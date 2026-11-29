@@ -94,14 +94,14 @@ function nutritionInputError(
 	return err(tool, "invalid_input", input.message, {
 		details: { field: input.field },
 		recoveryHint:
-			"Send nutrition per 100 g: energyKcal, proteinG, fatG, carbG (numbers ≥ 0); optional fiberG, sugarG, satFatG, sodiumMg, saltG, gramsPerUnit. Use null to clear on update_cargo_item.",
+			"Send nutrition per 100 g: energyKcal, proteinG, fatG, carbsG (numbers ≥ 0); optional fiberG, sugarG, satFatG, sodiumMg, saltG, gramsPerUnit. Use null to clear on update_cargo_item.",
 	});
 }
 
 function aliasWarnings(input: McpNutritionParse | undefined): string[] {
 	if (input?.kind !== "set" || input.aliasesUsed.length === 0) return [];
 	return [
-		`Nutrition aliases mapped to canonical fields: ${input.aliasesUsed.join(", ")}. Prefer energyKcal, proteinG, fatG, carbG.`,
+		`Nutrition aliases mapped to canonical fields: ${input.aliasesUsed.join(", ")}. Prefer energyKcal, proteinG, fatG, carbsG.`,
 	];
 }
 
@@ -110,7 +110,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "add_cargo_item",
 			description:
-				"Add a single Cargo item. Skips fuzzy Vectorize merge (no Ration credits). Exact-name merge still applies. For 2+ items or a receipt/list, use preview_inventory_import → apply_inventory_import instead. Quantity must be greater than 0. Optional nutrition is per 100 g (or 100 ml): energyKcal, proteinG, fatG, carbG required; fiberG, sugarG, satFatG, sodiumMg, saltG optional; gramsPerUnit for counted items. Never send per-serving or package totals. When nutrition is omitted, USDA is matched from the name; only a high-confidence match with all four core macros attaches numbers. Otherwise the item is saved without nutrition and item.nutritionWarnings has low_confidence (a weaker USDA candidate exists; its description is in the message) or no_nutrition; fix it with search_foods → set_nutrition_match, or send nutrition per 100 g. Implausible nutrition is saved as given and flagged in item.nutritionWarnings; confirm those numbers with the person. A bad field returns invalid_input naming it.",
+				"Add one Cargo item (no credits). An exact name merges into the existing line. For 2+ items or a receipt, use preview_inventory_import then apply_inventory_import. quantity > 0. Optional nutrition is per 100 g or 100 ml as on the label, never per package; energyKcal, proteinG, fatG, carbsG required, the rest optional. Without nutrition, USDA is matched from the name; a weak or missing match leaves item.nutritionWarnings (low_confidence or no_nutrition): fix with search_foods then set_nutrition_match, or send label values. Odd numbers are saved and flagged in nutritionWarnings; confirm them with the person.",
 			inputSchema: z.object({
 				name: z.string().min(1),
 				quantity: z
@@ -197,7 +197,10 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 									expiresAt: result.item.expiresAt ?? null,
 									...(result.item.nutrition
 										? {
-												nutrition: agentCargoNutrition(result.item.nutrition),
+												nutrition: agentCargoNutrition(
+													result.item.nutrition,
+													result.item,
+												),
 												...withNutritionWarnings(
 													cargoNutritionWarnings(result.item),
 												),
@@ -224,7 +227,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "update_cargo_item",
 			description:
-				"Set absolute fields on a pantry item (name, quantity, unit, expiry, domain, tags, optional nutrition). Quantity may be 0 (out of stock; item remains as a restock reminder). expiresAt is an ISO date; null (or empty string) clears it; omit it to leave it unchanged. nutrition is per 100 g as printed on the label (never per package); null clears it. When nutrition is omitted and the name changes, USDA may re-match. When nutrition changes, Meals that use this item are re-totalled in the background and mealsQueued says how many. Use remove_cargo_item only when the user wants the line deleted. For relative changes like 'ate 2', prefer adjust_cargo_item. Implausible nutrition is saved as given, and nutritionWarnings (only when present) flags it; confirm those numbers with the person.",
+				"Set fields on a Cargo item (name, quantity, unit, expiry, domain, tags, nutrition). quantity may be 0 (kept as a restock reminder). expiresAt: ISO date; null clears; omit to keep. nutrition is per 100 g from the label; null clears; omitted fields stay. Changed nutrition re-totals Meals (mealsQueued). For 'ate 2' use adjust_cargo_item. Confirm any nutritionWarnings with the person.",
 			inputSchema: z.object({
 				itemId: UuidSchema,
 				name: z.string().min(1).optional(),
@@ -318,7 +321,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 						expiresAt: updated.expiresAt,
 						...(updated.nutrition
 							? {
-									nutrition: agentCargoNutrition(updated.nutrition),
+									nutrition: agentCargoNutrition(updated.nutrition, updated),
 									...withNutritionWarnings(cargoNutritionWarnings(updated)),
 								}
 							: {}),
@@ -333,7 +336,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "adjust_cargo_item",
-			description: `Change pantry quantity by a relative delta (e.g. delta:-2 when stock was used or wasted). Floors at 0; the item stays in Cargo. For personal eating / 'I just ate X', use quick_eat_cargo instead (creates a missing line, Manifest snack, optional intake). Provide itemId, or name. Names are checked against the pantry before any semantic search, so a line added a moment ago is found: an exact name (case, accents and extra spaces ignored), then the same words in singular or plural, then a single pantry line with the same food name (word order, prep words). A semantic match is applied only at or above the cook threshold (${STOCK_NAME_MATCH_THRESHOLD}), only when its name agrees with yours ('milk' can be 'Whole milk'; 'rice' is never 'Rice vinegar'; 'butter' is never 'Peanut butter'), and only when no other agreeing match scores within ${STOCK_NAME_SCORE_GAP}; anything else returns candidates (highest score first) with a reason and does not change quantity. For absolute set (including 0), use update_cargo_item. For bulk add, use preview_inventory_import.`,
+			description: `Change a Cargo item's quantity by a relative delta (delta:-2 when used or wasted). Floors at 0; the line stays. For something the person ate, use quick_eat_cargo. Pass itemId, or name: exact name first, then singular/plural, then one line with the same food name. A semantic match counts only at or above ${STOCK_NAME_MATCH_THRESHOLD}, only when the names agree ('rice' is never 'Rice vinegar'), and only with no rival within ${STOCK_NAME_SCORE_GAP}; otherwise candidates come back and nothing changes. To set an absolute quantity (including 0), use update_cargo_item.`,
 			inputSchema: z.object({
 				itemId: UuidSchema.optional(),
 				name: z
@@ -581,7 +584,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "remove_cargo_item",
 			description:
-				"Permanently delete a pantry line. Destructive — pass confirm:true. Prefer update_cargo_item or adjust_cargo_item to quantity 0 when the user still wants a restock reminder. Use itemId from list_inventory or search_ingredients.",
+				"Permanently delete a Cargo line. Destructive: pass confirm:true. To keep a restock reminder, set quantity 0 with update_cargo_item instead.",
 			inputSchema: z.object({
 				itemId: UuidSchema,
 				confirm: z.boolean().describe("Set true to confirm permanent removal."),
@@ -626,7 +629,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "preview_inventory_remove",
 			description:
-				"Dry-run bulk permanent Cargo deletes (2+ items). Returns previewToken, totals, a sample of rows, and warnings. No DB writes. Pass previewToken to apply_inventory_remove within 15 minutes after the user confirms in chat. For a single delete, prefer remove_cargo_item.",
+				"Dry-run permanently deleting 2+ Cargo lines. Returns previewToken (15 minutes), totals, sample rows and warnings. Writes nothing. For one line use remove_cargo_item.",
 			inputSchema: z.object({
 				itemIds: z.array(UuidSchema).min(1).max(100),
 			}),
@@ -645,7 +648,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "apply_inventory_remove",
 			description:
-				"Commit a previously-previewed bulk Cargo delete. Pass the previewToken from preview_inventory_remove (valid 15 minutes). Only call after the user has seen the preview; hosts that support approval ask the user to approve. Permanently deletes the previewed rows. Idempotent via idempotencyKey.",
+				"Permanently delete the Cargo lines previewed with preview_inventory_remove (previewToken valid 15 minutes). Call only after the person saw the preview. Idempotent via idempotencyKey.",
 			inputSchema: z.object({
 				previewToken: z
 					.string()
@@ -692,7 +695,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "preview_inventory_import",
 			description:
-				"Dry-run a bulk inventory import (e.g. from a parsed receipt or multi-item list). Returns previewToken, totals, a sample of classified rows (rowsOmitted counts the rest), and warnings. No DB writes. Pass previewToken to apply_inventory_import within 15 minutes. For a single item, prefer add_cargo_item. Item shape: see ration://schemas/inventory-import.",
+				"Dry-run a Cargo import of 2+ items (for example a receipt). Returns previewToken (15 minutes), totals, sample rows and warnings. Writes nothing. Item shape: ration://schemas/inventory-import.",
 			inputSchema: z.object({
 				items: z
 					.array(
@@ -729,7 +732,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "apply_inventory_import",
 			description:
-				"Commit a previously-previewed inventory import. Pass the previewToken from preview_inventory_import (valid 15 minutes). Only call after the user has seen the preview; hosts that support approval ask the user to approve. May merge into or overwrite existing Cargo rows. Idempotent via idempotencyKey. Returns createdIds and updatedIds (Cargo ids) so you can call get_cargo_item or update_cargo_item without listing the pantry again.",
+				"Commit a Cargo import previewed with preview_inventory_import (previewToken valid 15 minutes). Call only after the person saw the preview. May merge into or overwrite Cargo lines. Idempotent via idempotencyKey. Returns createdIds and updatedIds (Cargo ids).",
 			inputSchema: z.object({
 				previewToken: z
 					.string()
@@ -790,7 +793,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "import_inventory_csv",
 			description:
-				"Import inventory from a raw CSV string (max 1 MB). Convenience wrapper that parses the CSV and applies the result in one call. For large or untrusted inputs, prefer preview_inventory_import + apply_inventory_import. Destructive (adds or overwrites Cargo) — pass confirm:true.",
+				"Import Cargo from a CSV string (max 1 MB) in one call. For large or untrusted input use preview_inventory_import. May add or overwrite Cargo: pass confirm:true.",
 			inputSchema: z.object({
 				csv: z
 					.string()

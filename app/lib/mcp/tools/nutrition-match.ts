@@ -2,7 +2,11 @@ import { z } from "zod";
 import { getCargoByIds, updateItem } from "../../cargo.server";
 import { normalizeForMatch } from "../../matching";
 import { hasAllCoreMacros } from "../../nutrition/cargo-nutrition.server";
-import { upsertOrgMatchDecision } from "../../nutrition/match-ledger.server";
+import {
+	clearUserMatchDecision,
+	listUserMatchDecisions,
+	upsertOrgMatchDecision,
+} from "../../nutrition/match-ledger.server";
 import { maybeResolveCargoNutrition } from "../../nutrition/persist.server";
 import {
 	hydrateUserChosenFood,
@@ -31,7 +35,7 @@ export function createNutritionMatchToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "search_foods",
 			description:
-				"List USDA foods for a name so the person can pick the right one, for example after add_cargo_item returned a low_confidence or no_nutrition warning. Read-only. Each candidate has fdcId, description, matchScore (0-1, best first), per100g values (null when USDA does not list a value) and complete (all of energyKcal, proteinG, fatG, carbG known). Foods with none of those four values are left out. Pass the chosen fdcId to set_nutrition_match; the item then gets per100g, and perServing for one USDA household serving (nutrition.serving says its grams).",
+				"USDA foods for a name, best first, so the person can pick one (for example after a low_confidence or no_nutrition warning). Each has fdcId, description, matchScore (0-1), per100g and complete. Pass the chosen fdcId to set_nutrition_match. Read only.",
 			inputSchema: z.object({
 				query: z
 					.string()
@@ -79,7 +83,7 @@ export function createNutritionMatchToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "set_nutrition_match",
 			description:
-				"Attach the USDA food the person picked (fdcId from search_foods) to a Cargo item. Remembered for this Galley: Cargo with the same name gets the same food from now on. Meals that use the item are re-totalled in the background; mealsQueued says how many. The food must list energyKcal, proteinG, fatG and carbG. To enter label numbers instead, use update_cargo_item nutrition.",
+				"Attach the USDA food the person picked (fdcId from search_foods) to a Cargo item, and remember it for that name in this kitchen (see list_nutrition_matches). Meals using it are re-totalled; mealsQueued counts them. For label numbers use update_cargo_item.",
 			inputSchema: z.object({
 				itemId: UuidSchema,
 				fdcId: z
@@ -218,9 +222,90 @@ export function createNutritionMatchToolDefs(env: McpToolsEnv) {
 					name: updated.name,
 					fdcId: a.fdcId,
 					description: food.description,
-					nutrition: agentCargoNutrition(updated.nutrition),
+					nutrition: agentCargoNutrition(updated.nutrition, updated),
 					...(mealsQueued ? { mealsQueued } : {}),
 				});
+			},
+		}),
+		defineSharedTool({
+			name: "list_nutrition_matches",
+			description:
+				"The USDA foods remembered for Cargo names in this kitchen (set with set_nutrition_match): name, fdcId, description. Clear one with clear_nutrition_match.",
+			inputSchema: z.object({}),
+			scopes: ["mcp:read"],
+			rateLimitCategory: "mcp_list",
+			audit: false,
+			readOnlyHint: true,
+			handler: async (ctx) => {
+				const rows = await listUserMatchDecisions(env, ctx.organizationId);
+				return ok("list_nutrition_matches", {
+					matches: rows.map((row) => ({
+						name: row.normalizedName,
+						fdcId: row.fdcId,
+						description: row.description,
+						updatedAt: row.updatedAt.toISOString(),
+					})),
+				});
+			},
+		}),
+		defineSharedTool({
+			name: "clear_nutrition_match",
+			description:
+				"Forget the remembered USDA food for a Cargo name, so new Cargo with that name is matched again. Existing Cargo keeps its nutrition. Pass confirm:true.",
+			inputSchema: z.object({
+				name: z
+					.string()
+					.trim()
+					.min(1)
+					.max(200)
+					.describe("Cargo name, or name from list_nutrition_matches"),
+				confirm: z.boolean().optional(),
+			}),
+			scopes: ["mcp:inventory:write"],
+			rateLimitCategory: "mcp_write",
+			audit: true,
+			destructiveHint: true,
+			idempotentHint: true,
+			handler: async (ctx, a) => {
+				if (a.confirm !== true) {
+					return err(
+						"clear_nutrition_match",
+						"invalid_input",
+						"Pass confirm:true to forget this pick.",
+						{
+							details: { field: "confirm" },
+							outcome: "no_effect",
+							recoveryHint:
+								"Ask the person, then call again with confirm:true.",
+						},
+					);
+				}
+				const normalizedName = normalizeForMatch(a.name);
+				const removed = normalizedName
+					? await clearUserMatchDecision(
+							env,
+							ctx.organizationId,
+							normalizedName,
+						)
+					: false;
+				if (!removed) {
+					return err(
+						"clear_nutrition_match",
+						"not_found",
+						`No remembered USDA food for "${a.name}".`,
+						{
+							details: { field: "name" },
+							outcome: "no_effect",
+							recoveryHint:
+								"Call list_nutrition_matches for the names that have one.",
+						},
+					);
+				}
+				return ok(
+					"clear_nutrition_match",
+					{ name: normalizedName, cleared: true },
+					{ outcome: "committed" },
+				);
 			},
 		}),
 	];

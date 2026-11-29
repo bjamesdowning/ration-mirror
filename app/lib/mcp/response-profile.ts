@@ -299,6 +299,7 @@ export function mealTagSlugs(tags: unknown): string[] {
 export function compactMealNutrition(raw: unknown): {
 	perServing: Record<string, number | null>;
 	coverage: number | null;
+	source: "computed" | "meal_override";
 } | null {
 	if (!isRecord(raw)) return null;
 	const per = isRecord(raw.perServing) ? raw.perServing : null;
@@ -325,6 +326,8 @@ export function compactMealNutrition(raw: unknown): {
 			typeof raw.coverage === "number" && Number.isFinite(raw.coverage)
 				? roundMacro(raw.coverage)
 				: null,
+		// Chef 1.12.0 item 6: same labels as get_meal.
+		source: raw.source === "user_override" ? "meal_override" : "computed",
 	};
 }
 

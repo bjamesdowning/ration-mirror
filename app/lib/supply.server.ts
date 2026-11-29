@@ -25,7 +25,11 @@ import {
 } from "../db/schema";
 import { computeBaseFields, effectiveBaseFields } from "./base-quantity";
 import { assertCargoIngestCapacity, checkCapacity } from "./capacity.server";
-import { dockSupplyItems, ingestCargoItems } from "./cargo.server";
+import {
+	dockSupplyItems,
+	ingestCargoItems,
+	summarizeDockedItems,
+} from "./cargo.server";
 import { type CargoIndexRow, fetchOrgCargoIndex } from "./cargo-index.server";
 import {
 	fulfillCargoSelectionsFromDockedSupplyItems,
@@ -2687,8 +2691,11 @@ export async function completeSupplyList(
 		};
 	}
 
-	// 2. Dock them
-	const results = await dockSupplyItems(env, organizationId, purchasedItems);
+	// 2. Dock them (shared dock rules for web, iOS, MCP and Copilot, #9)
+	const results = await dockSupplyItems(env, organizationId, purchasedItems, {
+		userId: options.userId,
+		flagContext: options.flagContext,
+	});
 
 	const dockedForReconcile = purchasedItems.map((item) =>
 		supplyRowToDockedReconcile(item),
@@ -2715,7 +2722,9 @@ export async function completeSupplyList(
 
 	return {
 		docked: results.updated + results.created,
-		summary: results,
+		summary: { updated: results.updated, created: results.created },
+		/** Where each Supply Item went: mergedInto {id, name} or created {id, name}. */
+		items: results.items,
 		cargoSelectionsCleared: reconcileResult.cargoSelectionsCleared,
 		cargoSelectionsReduced: reconcileResult.cargoSelectionsReduced,
 		message: undefined,
@@ -2784,6 +2793,9 @@ export async function completeSupplyFromScan(
 	const rowById = new Map(linkedRows.map((row) => [row.id, row]));
 
 	const dockInputs = pairs.map((p) => ({
+		sourceCargoId: p.supplyItemId
+			? (rowById.get(p.supplyItemId)?.sourceCargoId ?? null)
+			: null,
 		name: p.dock.name,
 		quantity: p.dock.quantity,
 		unit: toSupportedUnit(p.dock.unit) as SupportedUnit,
@@ -2808,6 +2820,9 @@ export async function completeSupplyFromScan(
 			flagContext: options.flagContext,
 			// Same server policy as cargo photo scan_review confirm.
 			allowAiNutritionEstimate: true,
+			// Same dock rules as completeSupplyList (#9). A reviewed
+			// mergeTargetId still wins over name matching.
+			dockMatching: true,
 		},
 	);
 
@@ -2929,6 +2944,10 @@ export async function completeSupplyFromScan(
 
 	return {
 		docked: ingestResult.updated + ingestResult.created,
+		items: summarizeDockedItems(
+			pairs.map((p) => p.dock),
+			ingestResults,
+		),
 		supplyUpdated,
 		supplyRemoved: removeIds.size,
 		cargoSelectionsCleared: reconcileResult.cargoSelectionsCleared,

@@ -20,7 +20,9 @@ export type NutritionWarningCode =
 	| "high_portion_mass"
 	| "per100g_energy_too_high"
 	| "per100g_macros_over_100g"
-	| "per100g_energy_macro_mismatch";
+	| "per100g_energy_macro_mismatch"
+	| "low_confidence"
+	| "no_nutrition";
 
 export type NutritionWarning = { code: NutritionWarningCode; message: string };
 
@@ -578,4 +580,71 @@ export function withNutritionWarnings(warnings: readonly NutritionWarning[]): {
 	nutritionWarnings?: NutritionWarning[];
 } {
 	return warnings.length > 0 ? { nutritionWarnings: [...warnings] } : {};
+}
+
+/** Auto-resolve outcome shape (mirrors CargoNutritionOutcome; kept local to stay client-safe). */
+export type CargoNutritionOutcomeInput =
+	| {
+			status: "matched" | "low_confidence";
+			matchQuality: string | null;
+			description: string | null;
+	  }
+	| { status: "no_nutrition"; description: string | null };
+
+/**
+ * Warnings for a Cargo item saved without nutrition after USDA auto-resolve.
+ * low_confidence: a USDA candidate exists but is below the high-confidence bar
+ * Meals use, so no numbers were attached. no_nutrition: no usable match.
+ */
+export function cargoMissingNutritionWarnings(
+	outcome: CargoNutritionOutcomeInput | null | undefined,
+): NutritionWarning[] {
+	if (!outcome || outcome.status === "matched") return [];
+	if (outcome.status === "low_confidence") {
+		const candidate = outcome.description
+			? ` The closest USDA food is "${outcome.description}" (${outcome.matchQuality ?? "medium"} match).`
+			: "";
+		return [
+			{
+				code: "low_confidence",
+				message: `No nutrition attached: the USDA match was not confident enough.${candidate} Confirm with the person, then call set_nutrition_match (use search_foods to see candidates), or send nutrition per 100 g.`,
+			},
+		];
+	}
+	return [
+		{
+			code: "no_nutrition",
+			message:
+				"No nutrition attached: no usable USDA match for this name. Call search_foods to look for one and set_nutrition_match to attach it, or send nutrition per 100 g from the label.",
+		},
+	];
+}
+
+/**
+ * How trustworthy the stored Cargo numbers are, for agents:
+ * user (typed or confirmed), high / medium (USDA name match), estimate (AI).
+ */
+export function cargoNutritionMatchQuality(
+	nutrition: unknown,
+): "user" | "high" | "medium" | "estimate" | null {
+	if (!isRecord(nutrition)) return null;
+	switch (nutrition.source) {
+		case "user_override":
+			return "user";
+		case "usda": {
+			const confidence = finite(nutrition.confidence);
+			return confidence != null && confidence >= 0.9 ? "high" : "medium";
+		}
+		case "ai_estimate":
+			return "estimate";
+		default:
+			return null;
+	}
+}
+
+/** Cargo nutrition as returned to agents: the stored snapshot plus matchQuality. */
+export function agentCargoNutrition(nutrition: unknown): unknown {
+	if (!isRecord(nutrition)) return nutrition;
+	const matchQuality = cargoNutritionMatchQuality(nutrition);
+	return matchQuality ? { ...nutrition, matchQuality } : nutrition;
 }

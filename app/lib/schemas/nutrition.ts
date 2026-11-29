@@ -25,37 +25,33 @@ function aliasCarbGInput(value: unknown): unknown {
 /** Legacy v1 — core macros required; optional micronutrients nullable. */
 export const NutrientValuesSchema = z.preprocess(
 	aliasCarbGInput,
-	z
-		.object({
-			energyKcal: NutrientAmountSchema,
-			proteinG: NutrientAmountSchema,
-			fatG: NutrientAmountSchema,
-			carbG: NutrientAmountSchema,
-			fiberG: NullableNutrientAmountSchema,
-			sugarG: NullableNutrientAmountSchema,
-			satFatG: NullableNutrientAmountSchema,
-			sodiumMg: NullableNutrientAmountSchema,
-			saltG: NullableNutrientAmountSchema,
-		})
-		.meta({ id: "nutrientValues" }),
+	z.object({
+		energyKcal: NutrientAmountSchema,
+		proteinG: NutrientAmountSchema,
+		fatG: NutrientAmountSchema,
+		carbG: NutrientAmountSchema,
+		fiberG: NullableNutrientAmountSchema,
+		sugarG: NullableNutrientAmountSchema,
+		satFatG: NullableNutrientAmountSchema,
+		sodiumMg: NullableNutrientAmountSchema,
+		saltG: NullableNutrientAmountSchema,
+	}),
 );
 
 /** v2 — all nutrient amounts nullable (unknown ≠ zero). */
 export const NullableNutrientValuesSchema = z.preprocess(
 	aliasCarbGInput,
-	z
-		.object({
-			energyKcal: NullableNutrientAmountSchema,
-			proteinG: NullableNutrientAmountSchema,
-			fatG: NullableNutrientAmountSchema,
-			carbG: NullableNutrientAmountSchema,
-			fiberG: NullableNutrientAmountSchema,
-			sugarG: NullableNutrientAmountSchema,
-			satFatG: NullableNutrientAmountSchema,
-			sodiumMg: NullableNutrientAmountSchema,
-			saltG: NullableNutrientAmountSchema,
-		})
-		.meta({ id: "nullableNutrientValues" }),
+	z.object({
+		energyKcal: NullableNutrientAmountSchema,
+		proteinG: NullableNutrientAmountSchema,
+		fatG: NullableNutrientAmountSchema,
+		carbG: NullableNutrientAmountSchema,
+		fiberG: NullableNutrientAmountSchema,
+		sugarG: NullableNutrientAmountSchema,
+		satFatG: NullableNutrientAmountSchema,
+		sodiumMg: NullableNutrientAmountSchema,
+		saltG: NullableNutrientAmountSchema,
+	}),
 );
 
 export const NutritionMatchQualitySchema = z.enum([

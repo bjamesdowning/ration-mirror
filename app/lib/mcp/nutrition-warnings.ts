@@ -17,7 +17,10 @@ export type NutritionWarningCode =
 	| "salt_without_sodium"
 	| "per_serving_equals_stock"
 	| "high_kcal_entry"
-	| "high_portion_mass";
+	| "high_portion_mass"
+	| "per100g_energy_too_high"
+	| "per100g_macros_over_100g"
+	| "per100g_energy_macro_mismatch";
 
 export type NutritionWarning = { code: NutritionWarningCode; message: string };
 
@@ -35,6 +38,181 @@ export const STOCK_SERVING_MIN_G = 500;
 const STOCK_SERVING_TOLERANCE = 0.02;
 /** Ingredient names listed in an unmatched warning before "+N more". */
 const UNMATCHED_NAMES_SHOWN = 3;
+/**
+ * Highest plausible kcal per 100 g. Pure fat is about 884-900 kcal per
+ * 100 g, so anything above this is impossible for food.
+ */
+export const PER100G_KCAL_LIMIT = 900;
+/** Protein + fat + carbs above this many grams per 100 g is impossible. */
+export const PER100G_MACRO_LIMIT_G = 100;
+/**
+ * Stated kcal per 100 g against 4/4/9 kcal per gram of protein, carbs and
+ * fat. Flagged only when both the ratio is outside this band and the gap is
+ * larger than `ENERGY_MACRO_MIN_GAP_KCAL`, so fibre, alcohol, polyols and
+ * rounding on labels do not trip it.
+ */
+const ENERGY_MACRO_RATIO_LOW = 0.6;
+const ENERGY_MACRO_RATIO_HIGH = 1.5;
+const ENERGY_MACRO_MIN_GAP_KCAL = 60;
+
+/**
+ * Ingredients with negligible calories: water, salt, raising agents, dried
+ * spices and herbs, and similar. Coverage and unmatched-ingredient warnings
+ * ignore them, because a missing match for them does not make the numbers
+ * meaningfully wrong. Multi-word phrases are matched first.
+ */
+const NEGLIGIBLE_PHRASES = [
+	"baking powder",
+	"baking soda",
+	"bicarbonate of soda",
+	"bicarb soda",
+	"cream of tartar",
+	"black pepper",
+	"white pepper",
+	"pepper flakes",
+	"chili flakes",
+	"chilli flakes",
+	"chili powder",
+	"chilli powder",
+	"curry powder",
+	"garlic powder",
+	"onion powder",
+	"ginger powder",
+	"ground ginger",
+	"garam masala",
+	"five spice",
+	"mixed spice",
+	"mixed herbs",
+	"italian seasoning",
+	"bay leaf",
+	"bay leaves",
+	"star anise",
+	"fennel seeds",
+	"mustard seeds",
+	"cumin seeds",
+	"coriander seeds",
+	"vanilla extract",
+	"food colouring",
+	"food coloring",
+	"lemon zest",
+	"lime zest",
+	"orange zest",
+	"stock cube",
+	"bouillon cube",
+	"ice cubes",
+	"salt and pepper",
+	"peppercorns",
+	"ground pepper",
+	"cracked pepper",
+	"pepper to taste",
+	"sweet paprika",
+	"water",
+	"ice",
+	"salt",
+	"allspice",
+	"basil",
+	"cardamom",
+	"cayenne",
+	"chives",
+	"cilantro",
+	"cinnamon",
+	"cloves",
+	"coriander",
+	"cumin",
+	"dill",
+	"mint",
+	"nutmeg",
+	"oregano",
+	"paprika",
+	"parsley",
+	"rosemary",
+	"saffron",
+	"sage",
+	"seasoning",
+	"spice",
+	"spices",
+	"sumac",
+	"tarragon",
+	"thyme",
+	"turmeric",
+	"yeast",
+	"za atar",
+	"zaatar",
+].sort((a, b) => b.length - a.length);
+
+/**
+ * Words allowed around a negligible phrase: "a pinch of sea salt", "fresh
+ * basil leaves", "cold water". Colours and food words are not here, so
+ * "red pepper" and "bell pepper" stay real ingredients.
+ */
+const NEGLIGIBLE_QUALIFIERS = new Set([
+	"a",
+	"and",
+	"boiling",
+	"chopped",
+	"cold",
+	"coarse",
+	"crushed",
+	"dash",
+	"dried",
+	"dry",
+	"fine",
+	"flaky",
+	"fresh",
+	"freshly",
+	"ground",
+	"handful",
+	"hot",
+	"iodised",
+	"iodized",
+	"kosher",
+	"leaf",
+	"leaves",
+	"lukewarm",
+	"minced",
+	"of",
+	"optional",
+	"or",
+	"pinch",
+	"sea",
+	"smoked",
+	"sprig",
+	"sprigs",
+	"table",
+	"tap",
+	"taste",
+	"to",
+	"warm",
+	"whole",
+]);
+
+/**
+ * True when an ingredient line is water, salt, a raising agent, a spice, a
+ * dried or fresh herb, or similar: every word is a negligible phrase or a
+ * neutral qualifier, and at least one negligible phrase is present.
+ */
+export function isNegligibleCalorieIngredient(name: string): boolean {
+	let text = ` ${name
+		.normalize("NFKD")
+		.replace(/\p{M}+/gu, "")
+		.toLowerCase()
+		.replace(/[^a-z]+/g, " ")
+		.trim()} `;
+	if (text.trim().length === 0) return false;
+	let found = false;
+	for (const phrase of NEGLIGIBLE_PHRASES) {
+		const needle = ` ${phrase} `;
+		while (text.includes(needle)) {
+			text = text.replace(needle, " ");
+			found = true;
+		}
+	}
+	if (!found) return false;
+	return text
+		.split(" ")
+		.filter((word) => word.length > 0)
+		.every((word) => NEGLIGIBLE_QUALIFIERS.has(word));
+}
 
 const SALT_WORD = /\bsalt\b/i;
 
@@ -54,6 +232,8 @@ function roundKcal(value: number): number {
 
 export type MealWarningIngredient = {
 	ingredientName: string;
+	quantity?: number | null;
+	unit?: string | null;
 	isOptional?: boolean | null;
 	orderIndex?: number | null;
 };
@@ -72,6 +252,10 @@ export type MealWarningInput = {
 /**
  * Meal warnings. Coverage and ingredient checks run only on a `current`
  * snapshot, because a pending recompute may not match today's ingredients.
+ * Negligible-calorie lines (`isNegligibleCalorieIngredient`) are ignored by
+ * the coverage and unmatched checks: when every unmatched required line is
+ * negligible, coverage is not flagged; otherwise their weight is taken out
+ * of the coverage denominator when it can be worked out.
  */
 export function mealNutritionWarnings(
 	input: MealWarningInput,
@@ -84,14 +268,6 @@ export function mealNutritionWarnings(
 	const current = (input.nutritionStatus ?? "current") === "current";
 	const warnings: NutritionWarning[] = [];
 
-	const coverage = finite(nutrition.coverage);
-	if (current && coverage != null && coverage < LOW_COVERAGE_THRESHOLD) {
-		warnings.push({
-			code: "low_coverage",
-			message: `Only ${Math.round(coverage * 100)}% of the ingredient weight has nutrition data, so these numbers are likely too low.`,
-		});
-	}
-
 	const ingredients = input.ingredients
 		? [...input.ingredients].sort(
 				(a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0),
@@ -100,32 +276,37 @@ export function mealNutritionWarnings(
 	const attributions = Array.isArray(nutrition.attributions)
 		? nutrition.attributions
 		: null;
-	if (current && ingredients && ingredients.length > 0 && attributions) {
-		const matched = new Set(
-			attributions.flatMap((row) => {
-				const index = isRecord(row) ? finite(row.ingredientIndex) : null;
-				return index == null ? [] : [index];
-			}),
-		);
-		const outOfRange = [...matched].some(
-			(index) => index < 0 || index >= ingredients.length,
-		);
-		if (!outOfRange) {
-			const unmatched = ingredients.filter(
-				(ingredient, index) =>
-					ingredient.isOptional !== true && !matched.has(index),
-			);
-			if (unmatched.length > 0) {
-				const shown = unmatched
-					.slice(0, UNMATCHED_NAMES_SHOWN)
-					.map((ingredient) => ingredient.ingredientName);
-				const more = unmatched.length - shown.length;
-				warnings.push({
-					code: "unmatched_ingredients",
-					message: `No nutrition match for ${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}; they add nothing to these numbers.`,
-				});
-			}
-		}
+	const lines = current
+		? classifyIngredientLines(ingredients, attributions)
+		: null;
+
+	const rawCoverage = finite(nutrition.coverage);
+	const coverage =
+		rawCoverage == null
+			? null
+			: lines
+				? coverageWithoutNegligible(rawCoverage, attributions ?? [], lines)
+				: rawCoverage;
+	if (current && coverage != null && coverage < LOW_COVERAGE_THRESHOLD) {
+		const note =
+			lines && lines.negligibleUnmatched.length > 0
+				? " (not counting water, salt, spices and herbs)"
+				: "";
+		warnings.push({
+			code: "low_coverage",
+			message: `Only ${Math.round(coverage * 100)}% of the ingredient weight${note} has nutrition data, so these numbers are likely too low.`,
+		});
+	}
+
+	if (lines && lines.unmatched.length > 0) {
+		const shown = lines.unmatched
+			.slice(0, UNMATCHED_NAMES_SHOWN)
+			.map((ingredient) => ingredient.ingredientName);
+		const more = lines.unmatched.length - shown.length;
+		warnings.push({
+			code: "unmatched_ingredients",
+			message: `No nutrition match for ${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}; they add nothing to these numbers.`,
+		});
 	}
 
 	const kcal = perServing ? finite(perServing.energyKcal) : null;
@@ -155,6 +336,83 @@ export function mealNutritionWarnings(
 	return warnings;
 }
 
+type IngredientLines = {
+	/** Required, unmatched, not negligible. */
+	unmatched: MealWarningIngredient[];
+	/** Required, unmatched, negligible (water, salt, spices...). */
+	negligibleUnmatched: MealWarningIngredient[];
+};
+
+/**
+ * Split required unmatched lines into real and negligible ones. Null when
+ * there are no lines, no attributions, or an attribution index is out of
+ * range (the snapshot does not line up with these ingredients).
+ */
+function classifyIngredientLines(
+	ingredients: readonly MealWarningIngredient[] | null,
+	attributions: readonly unknown[] | null,
+): IngredientLines | null {
+	if (!ingredients || ingredients.length === 0 || !attributions) return null;
+	const matched = new Set(
+		attributions.flatMap((row) => {
+			const index = isRecord(row) ? finite(row.ingredientIndex) : null;
+			return index == null ? [] : [index];
+		}),
+	);
+	if ([...matched].some((index) => index < 0 || index >= ingredients.length)) {
+		return null;
+	}
+	const unmatched: MealWarningIngredient[] = [];
+	const negligibleUnmatched: MealWarningIngredient[] = [];
+	ingredients.forEach((ingredient, index) => {
+		if (ingredient.isOptional === true || matched.has(index)) return;
+		if (isNegligibleCalorieIngredient(ingredient.ingredientName)) {
+			negligibleUnmatched.push(ingredient);
+		} else {
+			unmatched.push(ingredient);
+		}
+	});
+	return { unmatched, negligibleUnmatched };
+}
+
+/**
+ * Coverage is matched mass / total convertible mass. Take the mass of
+ * negligible unmatched lines out of the total. When every unmatched line is
+ * negligible, nothing that matters is missing, so coverage counts as full.
+ * When the masses cannot be worked out, the stored value is kept.
+ */
+function coverageWithoutNegligible(
+	coverage: number,
+	attributions: readonly unknown[],
+	lines: IngredientLines,
+): number {
+	if (lines.negligibleUnmatched.length === 0) return coverage;
+	if (lines.unmatched.length === 0) return 1;
+	if (coverage <= 0) return coverage;
+	let matchedMass = 0;
+	for (const row of attributions) {
+		const grams = isRecord(row) ? finite(row.grams) : null;
+		if (grams == null) return coverage;
+		matchedMass += grams;
+	}
+	if (matchedMass <= 0) return coverage;
+	const totalMass = matchedMass / coverage;
+	let negligibleMass = 0;
+	for (const line of lines.negligibleUnmatched) {
+		const quantity = finite(line.quantity);
+		if (quantity == null || !line.unit) continue;
+		const grams = convertIngredientAmountToGrams(
+			quantity,
+			toSupportedUnit(line.unit),
+			line.ingredientName,
+		);
+		if (grams != null && grams > 0) negligibleMass += grams;
+	}
+	const rest = totalMass - negligibleMass;
+	if (rest <= matchedMass) return 1;
+	return matchedMass / rest;
+}
+
 export type CargoWarningInput = {
 	name: string;
 	quantity: number;
@@ -163,9 +421,11 @@ export type CargoWarningInput = {
 };
 
 /**
- * Cargo warnings: per-serving nutrition that equals the whole stock (a
- * multi-serving pack whose serving was set to the pack), and salt with no
- * sodium.
+ * Cargo warnings: per-100 g values that are impossible or implausible
+ * (energy above `PER100G_KCAL_LIMIT`, macros above `PER100G_MACRO_LIMIT_G`,
+ * energy far from 4/4/9 kcal per gram of protein, carbs and fat),
+ * per-serving nutrition that equals the whole stock (a multi-serving pack
+ * whose serving was set to the pack), and salt with no sodium.
  */
 export function cargoNutritionWarnings(
 	input: CargoWarningInput,
@@ -176,7 +436,7 @@ export function cargoNutritionWarnings(
 	const perServing = isRecord(nutrition.perServing)
 		? nutrition.perServing
 		: null;
-	const warnings: NutritionWarning[] = [];
+	const warnings: NutritionWarning[] = per100g ? per100gWarnings(per100g) : [];
 
 	const servingKcal = perServing ? finite(perServing.energyKcal) : null;
 	const per100Kcal = per100g ? finite(per100g.energyKcal) : null;
@@ -215,6 +475,50 @@ export function cargoNutritionWarnings(
 		}
 	}
 
+	return warnings;
+}
+
+function per100gWarnings(per100g: UnknownRecord): NutritionWarning[] {
+	const warnings: NutritionWarning[] = [];
+	const kcal = finite(per100g.energyKcal);
+	const protein = finite(per100g.proteinG);
+	const fat = finite(per100g.fatG);
+	const carbs = finite(per100g.carbG);
+	if (kcal != null && kcal > PER100G_KCAL_LIMIT) {
+		warnings.push({
+			code: "per100g_energy_too_high",
+			message: `${roundKcal(kcal)} kcal per 100 g is more than any food can have (pure fat is about ${PER100G_KCAL_LIMIT}). Check the label with the person.`,
+		});
+	}
+	const macros = [protein, fat, carbs].filter(
+		(value): value is number => value != null && value > 0,
+	);
+	const macroSum = macros.reduce((sum, value) => sum + value, 0);
+	if (macroSum > PER100G_MACRO_LIMIT_G) {
+		warnings.push({
+			code: "per100g_macros_over_100g",
+			message: `Protein, fat and carbs add up to ${Math.round(macroSum)} g per 100 g, which is impossible. Check the label with the person.`,
+		});
+	}
+	if (
+		kcal != null &&
+		kcal > 0 &&
+		protein != null &&
+		fat != null &&
+		carbs != null
+	) {
+		const estimate = 4 * protein + 4 * carbs + 9 * fat;
+		const ratio = estimate / kcal;
+		if (
+			Math.abs(estimate - kcal) > ENERGY_MACRO_MIN_GAP_KCAL &&
+			(ratio < ENERGY_MACRO_RATIO_LOW || ratio > ENERGY_MACRO_RATIO_HIGH)
+		) {
+			warnings.push({
+				code: "per100g_energy_macro_mismatch",
+				message: `${roundKcal(kcal)} kcal per 100 g does not fit the macros, which give about ${roundKcal(estimate)} kcal. One of them is probably wrong.`,
+			});
+		}
+	}
 	return warnings;
 }
 

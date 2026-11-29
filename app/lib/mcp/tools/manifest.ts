@@ -44,12 +44,15 @@ const planEntryInput = z.object({
 	notes: z.string().max(500).nullable().optional(),
 });
 
+/** Names listed in skippedNoIngredients; the count covers the rest. */
+const SKIPPED_MEAL_NAMES_SHOWN = 20;
+
 export function createManifestToolDefs(env: McpToolsEnv) {
 	return [
 		defineSharedTool({
 			name: "propose_manifest_plan",
 			description:
-				"Purpose-built read: build a compact week schedule from expiring pantry items + match_meals (delta). Returns a summary proposal — no writes. Meals with no required ingredients are never proposed; skippedNoIngredients counts them. Follow with commit_manifest_plan after user confirmation.",
+				"Purpose-built read: build a compact week schedule from expiring pantry items + match_meals (delta). Returns a summary proposal — no writes. Meals with no required ingredients are never proposed; skippedNoIngredients lists their names (up to 20, A-Z) and skippedNoIngredientsCount counts them all. Follow with commit_manifest_plan after user confirmation.",
 			inputSchema: z.object({
 				daysAhead: z.number().int().min(1).max(14).optional().default(7),
 				daysExpiring: z.number().int().min(1).max(14).optional().default(10),
@@ -136,7 +139,13 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 					})),
 					proposed,
 					...(needsIngredients.length > 0
-						? { skippedNoIngredients: needsIngredients.length }
+						? {
+								skippedNoIngredients: needsIngredients
+									.map((r) => r.meal.name)
+									.sort((a, b) => a.localeCompare(b))
+									.slice(0, SKIPPED_MEAL_NAMES_SHOWN),
+								skippedNoIngredientsCount: needsIngredients.length,
+							}
 						: {}),
 					notes:
 						proposed.length === 0

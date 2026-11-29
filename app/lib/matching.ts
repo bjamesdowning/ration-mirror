@@ -156,7 +156,7 @@ function stripTrailingAmountAndUnit(tokens: string[]): string[] {
 }
 
 /** Stem one token. Do not use whole-string `normalizeForCargoKey`. */
-function stemMatchToken(token: string): string {
+export function stemMatchToken(token: string): string {
 	if (MATCH_STEM_DENY.has(token) || token.endsWith("ss")) return token;
 	if (token.endsWith("oes") && token.length > 3) return token.slice(0, -2);
 	if (

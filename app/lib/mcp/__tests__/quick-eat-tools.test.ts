@@ -441,6 +441,149 @@ describe("quick_eat_cargo", () => {
 		);
 	});
 
+	describe("name matching (#13)", () => {
+		async function run(name: string) {
+			const defs = createQuickEatToolDefs({} as never);
+			const tool = defs[0];
+			if (!tool) throw new Error("expected quick_eat_cargo");
+			return tool.handler(baseCtx, { name, quantity: 1, operationKey: OP_KEY });
+		}
+
+		it("eats an accented name stored with decomposed accents", async () => {
+			await mockFlags(false);
+			const { fetchOrgCargoIndex } = await import("~/lib/cargo-index.server");
+			vi.mocked(fetchOrgCargoIndex).mockResolvedValue([
+				{
+					id: CARGO_ID,
+					name: "Cre\u0300me frai\u0302che",
+					domain: "food",
+					quantity: 200,
+					unit: "g",
+				},
+			]);
+			const { findSimilarCargoBatch } = await import("~/lib/vector.server");
+			const { getCargoItem, ingestCargoItems } = await import(
+				"~/lib/cargo.server"
+			);
+			vi.mocked(getCargoItem).mockResolvedValue({
+				id: CARGO_ID,
+				name: "Cre\u0300me frai\u0302che",
+				quantity: 200,
+				unit: "g",
+			} as never);
+			const { quickEatFromCargo } = await import(
+				"~/lib/cargo-quick-eat.server"
+			);
+			vi.mocked(quickEatFromCargo).mockResolvedValue(eatResult);
+
+			const envelope = await run("CRÈME  fraîche");
+			expect(envelope.ok).toBe(true);
+			if (!envelope.ok) return;
+			expect(envelope.data).toMatchObject({ eaten: true, created: false });
+			expect(ingestCargoItems).not.toHaveBeenCalled();
+			expect(findSimilarCargoBatch).not.toHaveBeenCalled();
+			expect(quickEatFromCargo).toHaveBeenCalledWith(
+				expect.anything(),
+				"org-1",
+				expect.anything(),
+				expect.anything(),
+				expect.objectContaining({ cargoId: CARGO_ID }),
+			);
+		});
+
+		it("asks instead of eating or creating when a high hit is a different food", async () => {
+			await mockFlags(false);
+			const { fetchOrgCargoIndex } = await import("~/lib/cargo-index.server");
+			vi.mocked(fetchOrgCargoIndex).mockResolvedValue([
+				{
+					id: CARGO_ID,
+					name: "Rice vinegar",
+					domain: "food",
+					quantity: 1,
+					unit: "unit",
+				},
+			]);
+			const { findSimilarCargoBatch } = await import("~/lib/vector.server");
+			vi.mocked(findSimilarCargoBatch).mockResolvedValue(
+				new Map([
+					[
+						"rice",
+						[{ itemId: CARGO_ID, score: 0.93, itemName: "Rice vinegar" }],
+					],
+				]),
+			);
+			const { getCargoByIds, ingestCargoItems } = await import(
+				"~/lib/cargo.server"
+			);
+			vi.mocked(getCargoByIds).mockResolvedValue([
+				{ id: CARGO_ID, name: "Rice vinegar", quantity: 1, unit: "unit" },
+			] as never);
+			const { quickEatFromCargo } = await import(
+				"~/lib/cargo-quick-eat.server"
+			);
+
+			const envelope = await run("rice");
+			expect(envelope.ok).toBe(true);
+			if (!envelope.ok) return;
+			expect(envelope.data).toMatchObject({
+				eaten: false,
+				requiresDisambiguation: true,
+				note: expect.stringContaining("Nothing was changed"),
+				candidates: [expect.objectContaining({ id: CARGO_ID })],
+			});
+			expect(ingestCargoItems).not.toHaveBeenCalled();
+			expect(quickEatFromCargo).not.toHaveBeenCalled();
+		});
+
+		it("never matches two different non-Latin names", async () => {
+			await mockFlags(false);
+			const { fetchOrgCargoIndex } = await import("~/lib/cargo-index.server");
+			vi.mocked(fetchOrgCargoIndex).mockResolvedValue([
+				{
+					id: CARGO_ID,
+					name: "豆腐",
+					domain: "food",
+					quantity: 2,
+					unit: "unit",
+				},
+			]);
+			const { findSimilarCargoBatch } = await import("~/lib/vector.server");
+			vi.mocked(findSimilarCargoBatch).mockResolvedValue(new Map());
+			const NEW_ID = "22222222-2222-4222-8222-222222222222";
+			const { ingestCargoItems, getCargoItem } = await import(
+				"~/lib/cargo.server"
+			);
+			vi.mocked(ingestCargoItems).mockResolvedValue([
+				{
+					status: "created",
+					item: { id: NEW_ID, name: "味噌", quantity: 1, unit: "unit" },
+				},
+			] as never);
+			vi.mocked(getCargoItem).mockResolvedValue({
+				id: NEW_ID,
+				name: "味噌",
+				quantity: 1,
+				unit: "unit",
+			} as never);
+			const { quickEatFromCargo } = await import(
+				"~/lib/cargo-quick-eat.server"
+			);
+			vi.mocked(quickEatFromCargo).mockResolvedValue(eatResult);
+
+			const envelope = await run("味噌");
+			expect(envelope.ok).toBe(true);
+			if (!envelope.ok) return;
+			expect(envelope.data).toMatchObject({ eaten: true, created: true });
+			expect(quickEatFromCargo).toHaveBeenCalledWith(
+				expect.anything(),
+				"org-1",
+				expect.anything(),
+				expect.anything(),
+				expect.objectContaining({ cargoId: NEW_ID }),
+			);
+		});
+	});
+
 	describe("plan-fuel-actions on (#10)", () => {
 		function memoryKv() {
 			const store = new Map<string, string>();

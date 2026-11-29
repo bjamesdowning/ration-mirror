@@ -120,30 +120,30 @@ OAuth issues tokens only through `authorization_code` and `refresh_token`; there
 | Tool | Scope | Description |
 |------|-------|-------------|
 | `get_billing_summary` | `mcp:read` | Tier, credits, renewal, and billing links. The kitchen appears by name and role, without its id. |
-| `get_context` | `mcp:read` | Return caller identity (auth method and a readable key name), scopes, kitchen tier/usage/credits/lastActivityAt, capabilities, suggested next actions, and `temporal` (todayUtc, server time, expiry semantics). Safe to call first. |
+| `get_context` | `mcp:read` | Return how the caller signed in (`authMethod`, plus `keyName` when the key has a readable name), scopes, capabilities, onboarding, a slim kitchen tier/credits snapshot, `temporal` (todayUtc, server time, expiry semantics), the MCP version, and suggested next actions. No kitchen, user, or key ids. Safe to call first; for full pantry/Manifest/Supply status use `get_kitchen_summary`. |
 | `search_ingredients` | `mcp:read` | Semantic pantry search (recall 0.60). Each hit includes `matchScore` and `cookMatch` (true at ≥ 0.78). |
-| `list_inventory` | `mcp:read` | Cursor-paginated pantry list (default 100, max 200). Optional domain filter, case-insensitive `nameContains`, `tag` slug, UTC `expiresBefore` / `expiresAfter`, and `sortBy: expiresAt`. `expiresAt` is ISO 8601 or `null`. Includes `nutrition` when present; pass `includeNutrition: false` for a smaller page. |
-| `get_cargo_item` | `mcp:read` | Fetch one pantry item by id (name, quantity, unit, domain, tags, expiry, nutrition when present). |
+| `list_inventory` | `mcp:read` | Cursor-paginated pantry list (default 100, max 200). Optional domain filter, case-insensitive `nameContains`, `tag` slug, UTC `expiresBefore` / `expiresAfter`, and `sortBy: expiresAt`. `expiresAt` is ISO 8601 or `null`. Includes `nutrition` when present; pass `includeNutrition: false` for a smaller page. A row whose per-serving nutrition equals its whole stock carries `nutritionWarnings` (see below). |
+| `get_cargo_item` | `mcp:read` | Fetch one pantry item by id (name, quantity, unit, domain, tags, expiry, nutrition when present, `nutritionWarnings` when the numbers look wrong). |
 | `get_kitchen_summary` | `mcp:read` | Single-call operational snapshot (cargo, manifest, supply, tier/credits). Optional `manifestDays` (1–7). Manifest `status` is `planned` or `cooked`. `loggedByYou` is the caller's plate-up and is omitted without `mcp:nutrition:read`, `nutrition-manifest`, and intake consent. Cooking is not eating. |
 | `get_kitchen_events` | `mcp:read` | Flight Recorder timeline of cooks, docks, expiries, and jettisons (filterable, paginated). |
 | `get_kitchen_stats` | `mcp:read` | Flight Recorder aggregates for a window (7d/30d/90d/365d). |
 | `get_expiring_items` | `mcp:read` | List items expiring within N UTC calendar days (defaults to user `expirationAlertDays`). |
 | `get_expired_items` | `mcp:read` | List items whose expiry date is before today (UTC). Optional `daysBack` (default 30). |
-| `list_meals` | `mcp:read` | Galley index (default omits ingredients). Set `includeIngredients: true` to include ingredient lines. Directions are on `get_meal`. |
-| `get_meal` | `mcp:read` | One recipe by id from `list_meals`, including directions, ingredients, and nutrition attributions. |
-| `match_meals` | `mcp:read` | Find cookable recipes from current pantry — `strict` or `delta`. Adds `allergenFlags` when user allergens are configured. |
+| `list_meals` | `mcp:read` | Galley index (default omits ingredients). Set `includeIngredients: true` to include ingredient lines. Directions are on `get_meal`. `nutritionWarnings` when the numbers look wrong (ingredient checks only with `includeIngredients: true`). |
+| `get_meal` | `mcp:read` | One recipe by id from `list_meals`, including directions, ingredients, nutrition attributions, and `nutritionWarnings` when the numbers look wrong. |
+| `match_meals` | `mcp:read` | Find cookable recipes from current pantry — `strict` or `delta`. Adds `allergenFlags` when user allergens are configured, and `nutritionWarnings` when the numbers look wrong. A meal with no required ingredients is never listed in `strict`; in `delta` it comes after every real match with `needsIngredients: true`, `canMake: false`, and `matchPercentage: 0`. |
 | `get_meal_plan` | `mcp:read` | Meal plan entries by date and slot. `days` defaults to 7 (inclusive, max 14). Omitted `startDate` is today UTC. `status` is `planned` or `cooked` (`cookedAt` or legacy `consumedAt`). `personalIntake` and `loggedByYou` when nutrition flags, `mcp:nutrition:read`, and intake consent allow; `gramsPerServing` is recipe-ingredient mass per serving when known. Cooking is not eating. |
 | `get_supply_list` | `mcp:read` | Live Supply, cursor-paginated (default 50, max 100). Optional `listId` when the supply list library is on. `sourceMeals` only with `includeSourceMeals: true`. No MCP tool can turn the library on. |
 | `list_supply_lists` | `mcp:read` | Catalog of Live, Saved, Template, and Archived lists. Flag-gated. |
 | `get_user_preferences` | `mcp:read` | Allergens, expiration alert days, theme, manifest defaults, and other user settings. |
 | `update_user_preferences` | `mcp:preferences:write` | Patch user settings (allergens, alerts, theme). Only provided fields change. |
 | `get_nutrition_summary` | `mcp:nutrition:read` | Caller’s personal daily intake totals (energy/macros/optional fiber) for a UTC `from`/`to` range (requires `nutrition-goals` or `nutrition-manifest`). `vsGoal` is the last day in the range; `days[].vsGoal` gives remaining per day. When `nutrition-cross-org-diary` is on, includes every kitchen the user logged—not household nutrition. Agent reads audited. |
-| `list_nutrition_intakes` | `mcp:nutrition:read` | Caller’s personal intake rows for a UTC range (cursor-paginated; kitchen labels when present). Cross-org when `nutrition-cross-org-diary` is on. Agent reads audited. |
+| `list_nutrition_intakes` | `mcp:nutrition:read` | Caller’s personal intake rows for a UTC range (cursor-paginated; kitchen labels when present). Cross-org when `nutrition-cross-org-diary` is on. Agent reads audited. An entry over 1500 kcal per serving or 1500 g carries `nutritionWarnings`. |
 | `set_nutrition_goal` | `mcp:nutrition:write` | Idempotently upsert personal daily energy/macro/fiber goals using `operationKey`; consent must already be active in Ration. Store only numbers the person states. Do not suggest, calculate, or invent a target. Not medical advice. |
 | `clear_nutrition_goal` | `mcp:nutrition:write` | Idempotently close open-ended goals using `operationKey`. **Requires `confirm: true` + host approval.** |
 | `log_manifest_intake` | `mcp:nutrition:write` | Atomic private Eat for 1–50 prepared entries (`operationKey` + per-item `idempotencyKey`). Portions: `servings` (0.01–100) or `amount`+`unit` (`serving`/`g`/`oz`) when `gramsPerServing` is present. Multi-entry calls need host approval. Consent must already be active in Ration. Returns one compact line per item (`intakeId`, `entryId`, meal, date, slot, portion, energy and macros) plus `dayTotals`. |
 | `clear_manifest_intake` | `mcp:nutrition:write` | Atomically soft-void personal intake using `operationKey`. **Requires `confirm: true` + host approval.** |
-| `quick_eat_cargo` | `mcp:inventory:write` + `mcp:manifest:write` + `mcp:nutrition:write` | Personal Quick Eat from Cargo: resolve by `cargoId`, exact name, or a semantic match at ≥ 0.78 (a weaker name returns candidates). Creates a missing line if needed. With `plan-fuel-actions` on: deducts Cargo once and logs Daily Fuel on `date` (local noon that day; default today in the person's Fuel zone; the free daily limit counts that day) with `notes`; `logIntake: false` deducts Cargo only and logs no Fuel. Returns `fuelLogged` (and `intakeId` and `fuelDate` when logged). The entry is stored on `date` as both its Fuel day and its Manifest day, so `get_nutrition_summary`, `list_nutrition_intakes`, and the Fuel page all show it on that day, the day `fuelDate` names. A `date` that is not a real calendar day is `invalid_input`, and nothing is deducted or logged. A replay with the same `operationKey` and arguments returns the first result and does not deduct again; a reused key with different arguments is `conflict`. With the flag off: adds a Manifest snack and optionally logs private intake (`cargo-quick-eat` + `nutrition-cook-log-split`). |
+| `quick_eat_cargo` | `mcp:inventory:write` + `mcp:manifest:write` + `mcp:nutrition:write` | Personal Quick Eat from Cargo: resolve by `cargoId`, exact name, or a semantic match at ≥ 0.78 whose name agrees (see **Name matching** below; anything else returns candidates). Creates a missing line if needed. With `plan-fuel-actions` on: deducts Cargo once and logs Daily Fuel on `date` (local noon that day; default today in the person's Fuel zone; the free daily limit counts that day) with `notes`; `logIntake: false` deducts Cargo only and logs no Fuel. Returns `fuelLogged` (and `intakeId` and `fuelDate` when logged). The entry is stored on `date` as both its Fuel day and its Manifest day, so `get_nutrition_summary`, `list_nutrition_intakes`, and the Fuel page all show it on that day, the day `fuelDate` names. A `date` that is not a real calendar day is `invalid_input`, and nothing is deducted or logged. A replay with the same `operationKey` and arguments returns the first result and does not deduct again; a reused key with different arguments is `conflict`. With the flag off: adds a Manifest snack and optionally logs private intake (`cargo-quick-eat` + `nutrition-cook-log-split`). |
 
 ### Inventory (Cargo)
 
@@ -151,7 +151,7 @@ OAuth issues tokens only through `authorization_code` and `refresh_token`; there
 |------|-------|-------------|
 | `add_cargo_item` | `mcp:inventory:write` | Add a single pantry item (qty > 0). Optional `nutrition` override; when omitted and `nutrition-engine` is on, USDA auto-resolves. No credits; vectors backfilled async. Prefer import tools for bulk. |
 | `update_cargo_item` | `mcp:inventory:write` | Set absolute fields (including optional `nutrition`). Quantity may be **0** (kept as a restock reminder). |
-| `adjust_cargo_item` | `mcp:inventory:write` | Relative `delta` change (e.g. `-2`). Floors at 0; keeps the row. Exact name, or a semantic match at ≥ 0.78. A weaker name returns candidates and does not change quantity. |
+| `adjust_cargo_item` | `mcp:inventory:write` | Relative `delta` change (e.g. `-2`). Floors at 0; keeps the row. Exact name, or a semantic match at ≥ 0.78 whose name agrees (see **Name matching** below). Anything else returns candidates and does not change quantity. |
 | `remove_cargo_item` | `mcp:inventory:write` | Permanently delete a pantry line. **Requires `confirm: true`.** |
 | `preview_inventory_import` | `mcp:inventory:write` | Dry-run receipt/bulk import — returns `previewToken` and sample rows. Prefer `ration://schemas/inventory-import` for shape. |
 | `apply_inventory_import` | `mcp:inventory:write` | Commit a previewed import after the user has seen the preview. Annotated `destructiveHint` and `idempotentHint`, so hosts that support approval ask the user first. Idempotent via `idempotencyKey`. Returns `createdIds` and `updatedIds` so you can act on the new lines without listing Cargo again. |
@@ -174,7 +174,7 @@ OAuth issues tokens only through `authorization_code` and `refresh_token`; there
 
 | Tool | Scope | Description |
 |------|-------|-------------|
-| `propose_manifest_plan` | `mcp:read` | Compact week proposal from expiring items + `match_meals`. No writes; commit with `commit_manifest_plan`. |
+| `propose_manifest_plan` | `mcp:read` | Compact week proposal from expiring items + `match_meals`. Never proposes a meal with no required ingredients; `skippedNoIngredients` counts them. No writes; commit with `commit_manifest_plan`. |
 | `add_meal_plan_entry` | `mcp:manifest:write` | Schedule a meal on a date and slot. |
 | `commit_manifest_plan` | `mcp:manifest:write` | Commit a confirmed multi-entry schedule (optionally sync supply). Approval required; pass `confirm: true`. |
 | `update_meal_plan_entry` | `mcp:manifest:write` | Patch date, slot, servings, or notes. Cannot edit consumed entries. |
@@ -222,6 +222,26 @@ Registered only when the matching nutrition flags are on (all need `nutrition-fa
 | `clear_health_export` | `mcp:nutrition:write` | Ask the person's iPhone to remove every Apple Health sample Ration wrote for this account on its next sync; the device acknowledges when done (`nutrition-health-export`). Destructive; approval required; **requires `confirm: true`**. |
 
 **Moving a Fuel entry to another day.** Call `update_diary_food` with the entry's `intakeId`, its food fields, and `fuelDate` (YYYY-MM-DD), without `occurredAt`. The entry moves to local noon on that day, the old day's free slot is released, and the new day's free limit applies: a full day returns `conflict` with `details.code: "fuel_daily_limit"` and `upgradeRequired: true` (Crew has no limit). Apple Health keeps the same sample and gets the new time on the next export. A replay with the same `operationKey` returns the same ids. Without `fuelDate` an edit stays on its stored day: pass the entry's `occurredAt` (or another time that day), because an omitted `occurredAt` means now and a different day returns `invalid_input` (`fuel_date_immutable`). A day that does not exist or a zone that is not IANA returns `invalid_input`; an unknown or already replaced `intakeId` returns `not_found`.
+
+**Name matching for stock writes.** `adjust_cargo_item` and `quick_eat_cargo` take a `name` when you do not have an id. In order, they apply:
+
+1. An exact name, ignoring case, accents (composed or decomposed), full-width letters, and extra spaces: `"  CRÈME  fraîche "` is `Crème fraîche`.
+2. A single pantry line with the same food name after plurals, word order, and prep words: `"tomato"` is `Tomatoes`. Two or more lines with the same name return candidates.
+3. A semantic match at ≥ 0.78 that is clearly ahead of the next one **and** whose name agrees: every word you typed is in the item's name and the last word (the food) is the same. `"milk"` can be `Whole milk` and `"oats"` `Rolled oats`; `"rice"` is never `Rice vinegar` and `"oat milk"` never `Whole milk`.
+
+Anything else changes nothing and returns `requiresDisambiguation: true` with candidates (or `not_found`). `quick_eat_cargo` creates a new line only when nothing matched at all. Names with no Latin letters (for example 豆腐) match only themselves. Cook deduction and `search_ingredients` are unchanged.
+
+**Nutrition warnings.** `get_meal`, `list_meals`, `match_meals`, `get_cargo_item`, `list_inventory`, and `list_nutrition_intakes` add `nutritionWarnings: [{ code, message }]` to a row whose numbers look wrong. The key is absent when there is nothing to flag. Values are never changed; confirm a flagged number with the person before relying on it.
+
+| Code | When |
+|------|------|
+| `low_coverage` | Meal: less than 80% of the ingredient weight has nutrition data (current snapshot only). |
+| `unmatched_ingredients` | Meal: required ingredients with no nutrition match (first three named). Needs ingredient lines. |
+| `servings_default_high_kcal` | Meal: servings is 1 and per-serving energy is over 1500 kcal, so it may be the whole batch. |
+| `salt_without_sodium` | Meal or Cargo: the recipe or item has salt but sodium is missing or 0. |
+| `per_serving_equals_stock` | Cargo: per-serving energy equals the whole stock (500 g or more), so the serving is probably the pack. |
+| `high_kcal_entry` | Intake: more than 1500 kcal per serving in one entry. |
+| `high_portion_mass` | Intake: more than 1500 g (or ml) in one entry. |
 
 Server card: [`.well-known/mcp/server-card.json`](https://ration.mayutic.com/.well-known/mcp/server-card.json) · Full API reference: [docs/api](https://ration.mayutic.com/docs/api#mcp-tools)
 

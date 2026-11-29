@@ -22,6 +22,10 @@ vi.mock("~/lib/cargo.server", () => ({
 	updateItem: vi.fn(),
 }));
 
+vi.mock("~/lib/cargo-index.server", () => ({
+	fetchOrgCargoIndex: vi.fn().mockResolvedValue([]),
+}));
+
 vi.mock("~/lib/tags.server", () => ({
 	getTagsForCargoIds: vi.fn().mockResolvedValue(new Map()),
 	getTagsForMealIds: vi.fn().mockResolvedValue(new Map()),
@@ -191,6 +195,7 @@ const {
 	updateItem,
 } = await import("~/lib/cargo.server");
 const { getUserSettings } = await import("~/lib/auth.server");
+const { fetchOrgCargoIndex } = await import("~/lib/cargo-index.server");
 const { buildKitchenSummary } = await import(
 	"~/lib/agent/kitchen-summary.server"
 );
@@ -1814,7 +1819,11 @@ describe("MCP tools", () => {
 		it("returns matched meals", async () => {
 			vi.mocked(matchMeals).mockResolvedValueOnce([
 				{
-					meal: { id: "m1", name: "Bacon Skillet" } as never,
+					meal: {
+						id: "m1",
+						name: "Bacon Skillet",
+						ingredients: [{ ingredientName: "bacon", isOptional: false }],
+					} as never,
 					matchPercentage: 100,
 					canMake: true,
 					missingIngredients: [],
@@ -1829,7 +1838,8 @@ describe("MCP tools", () => {
 			expect(matchMeals).toHaveBeenCalledWith(
 				expect.anything(),
 				"org-test-123",
-				expect.objectContaining({ limit: 10, preLimit: 200 }),
+				// Every candidate, so Meals with no ingredients cannot take slots.
+				expect.objectContaining({ limit: 200, preLimit: 200 }),
 			);
 		});
 
@@ -1840,6 +1850,7 @@ describe("MCP tools", () => {
 						id: "m1",
 						name: "Salad",
 						servings: 2,
+						ingredients: [{ ingredientName: "lettuce", isOptional: false }],
 						nutritionStatus: "current",
 						nutrition: {
 							perServing: {
@@ -1880,6 +1891,7 @@ describe("MCP tools", () => {
 					meal: {
 						id: "heavy",
 						name: "Heavy",
+						ingredients: [{ ingredientName: "rice", isOptional: false }],
 						nutritionStatus: "current",
 						nutrition: {
 							perServing: {
@@ -1898,6 +1910,7 @@ describe("MCP tools", () => {
 					meal: {
 						id: "fit",
 						name: "Fit",
+						ingredients: [{ ingredientName: "rice", isOptional: false }],
 						nutritionStatus: "current",
 						nutrition: {
 							perServing: {
@@ -1916,6 +1929,7 @@ describe("MCP tools", () => {
 					meal: {
 						id: "unknown",
 						name: "Unknown",
+						ingredients: [{ ingredientName: "rice", isOptional: false }],
 						nutritionStatus: "pending",
 						nutrition: null,
 					},
@@ -1945,6 +1959,299 @@ describe("MCP tools", () => {
 			)({ mode: "strict" });
 			const data = parseOk(result);
 			expect(data).toEqual([]);
+		});
+
+		// #14: the shared matcher scores a Meal with no required ingredients 100.
+		const emptyMeal = {
+			meal: { id: "empty", name: "Empty", ingredients: [] },
+			matchPercentage: 100,
+			canMake: true,
+			missingIngredients: [],
+		};
+		const optionalOnly = {
+			meal: {
+				id: "optional",
+				name: "Optional only",
+				ingredients: [{ ingredientName: "chives", isOptional: true }],
+			},
+			matchPercentage: 100,
+			canMake: true,
+			missingIngredients: [],
+		};
+		const realMeal = (id: string, matchPercentage: number) => ({
+			meal: {
+				id,
+				name: id,
+				ingredients: [{ ingredientName: "rice", isOptional: false }],
+			},
+			matchPercentage,
+			canMake: matchPercentage === 100,
+			missingIngredients: [],
+		});
+
+		it("never lists a Meal with no required ingredients in strict mode", async () => {
+			vi.mocked(matchMeals).mockResolvedValueOnce([
+				emptyMeal,
+				optionalOnly,
+				realMeal("risotto", 100),
+			] as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(server, "match_meals")({ mode: "strict" }),
+			);
+			expect(data.map((row: { mealId: string }) => row.mealId)).toEqual([
+				"risotto",
+			]);
+		});
+
+		it("keeps the order of real matches and lists empty Meals last in delta", async () => {
+			vi.mocked(matchMeals).mockResolvedValueOnce([
+				emptyMeal,
+				realMeal("risotto", 100),
+				realMeal("paella", 60),
+			] as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(server, "match_meals")({ mode: "delta" }),
+			);
+			expect(data.map((row: { mealId: string }) => row.mealId)).toEqual([
+				"risotto",
+				"paella",
+				"empty",
+			]);
+			expect(data[0]).not.toHaveProperty("needsIngredients");
+			expect(data[2]).toMatchObject({
+				needsIngredients: true,
+				canMake: false,
+				matchPercentage: 0,
+			});
+		});
+
+		it("does not let empty Meals use up the limit", async () => {
+			vi.mocked(matchMeals).mockResolvedValueOnce([
+				emptyMeal,
+				optionalOnly,
+				realMeal("risotto", 100),
+				realMeal("paella", 100),
+			] as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(
+					server,
+					"match_meals",
+				)({
+					mode: "strict",
+					limit: 2,
+				}),
+			);
+			expect(data.map((row: { mealId: string }) => row.mealId)).toEqual([
+				"risotto",
+				"paella",
+			]);
+		});
+
+		it("adds nutritionWarnings to a Meal whose numbers look wrong (#16)", async () => {
+			vi.mocked(matchMeals).mockResolvedValueOnce([
+				{
+					meal: {
+						id: "chili",
+						name: "Imported chili",
+						servings: 1,
+						nutritionStatus: "current",
+						ingredients: [
+							{
+								ingredientName: "beef mince",
+								isOptional: false,
+								orderIndex: 0,
+							},
+							{ ingredientName: "salt", isOptional: false, orderIndex: 1 },
+						],
+						nutrition: {
+							perServing: { energyKcal: 2400, proteinG: 150, sodiumMg: null },
+							coverage: 0.5,
+							attributions: [{ ingredientIndex: 0 }],
+						},
+					},
+					matchPercentage: 100,
+					canMake: true,
+					missingIngredients: [],
+				},
+				realMeal("risotto", 100),
+			] as never);
+			const server = makeServer();
+			const data = parseOk(await getToolHandler(server, "match_meals")({}));
+			expect(
+				data[0].nutritionWarnings.map((w: { code: string }) => w.code),
+			).toEqual([
+				"low_coverage",
+				"unmatched_ingredients",
+				"servings_default_high_kcal",
+				"salt_without_sodium",
+			]);
+			expect(data[1]).not.toHaveProperty("nutritionWarnings");
+		});
+	});
+
+	describe("nutritionWarnings on reads (#16)", () => {
+		const chili = {
+			id: "55555555-5555-4555-8555-555555555555",
+			name: "Imported chili",
+			domain: "food",
+			type: "recipe",
+			servings: 1,
+			tags: [],
+			nutritionStatus: "current",
+			nutrition: {
+				perServing: { energyKcal: 2400, proteinG: 150, sodiumMg: 0 },
+				coverage: 0.5,
+				attributions: [{ ingredientIndex: 0 }],
+			},
+			ingredients: [
+				{
+					ingredientName: "beef mince",
+					quantity: 500,
+					unit: "g",
+					isOptional: false,
+					orderIndex: 0,
+				},
+				{
+					ingredientName: "kidney beans",
+					quantity: 400,
+					unit: "g",
+					isOptional: false,
+					orderIndex: 1,
+				},
+				{
+					ingredientName: "sea salt",
+					quantity: 1,
+					unit: "tsp",
+					isOptional: false,
+					orderIndex: 2,
+				},
+			],
+		};
+		const codes = (data: { nutritionWarnings?: Array<{ code: string }> }) =>
+			(data.nutritionWarnings ?? []).map((warning) => warning.code);
+
+		it("get_meal flags low coverage, unmatched lines, servings 1, and salt", async () => {
+			const { getMeal } = await import("~/lib/meals.server");
+			vi.mocked(getMeal).mockResolvedValueOnce(chili as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(server, "get_meal")({ mealId: chili.id }),
+			);
+			expect(codes(data)).toEqual([
+				"low_coverage",
+				"unmatched_ingredients",
+				"servings_default_high_kcal",
+				"salt_without_sodium",
+			]);
+			expect(data.nutritionWarnings[1].message).toContain(
+				"kidney beans, sea salt",
+			);
+			// The numbers themselves are unchanged.
+			expect(data.nutrition.perServing.energyKcal).toBe(2400);
+		});
+
+		it("get_meal adds nothing for a Meal that looks right", async () => {
+			const { getMeal } = await import("~/lib/meals.server");
+			vi.mocked(getMeal).mockResolvedValueOnce({
+				...chili,
+				servings: 4,
+				nutrition: {
+					perServing: { energyKcal: 600, sodiumMg: 800 },
+					coverage: 0.95,
+					attributions: [0, 1, 2].map((ingredientIndex) => ({
+						ingredientIndex,
+					})),
+				},
+			} as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(server, "get_meal")({ mealId: chili.id }),
+			);
+			expect(data).not.toHaveProperty("nutritionWarnings");
+		});
+
+		it("list_meals flags what it can without ingredient lines", async () => {
+			vi.mocked(getMealsPage).mockResolvedValueOnce({
+				items: [chili],
+				nextCursor: null,
+			} as never);
+			const server = makeServer();
+			const data = parseOk(await getToolHandler(server, "list_meals")({}));
+			expect(codes(data[0])).toEqual([
+				"low_coverage",
+				"servings_default_high_kcal",
+			]);
+		});
+
+		it("get_cargo_item flags a per-serving that equals the whole stock", async () => {
+			vi.mocked(getCargoItem).mockResolvedValueOnce({
+				id: "66666666-6666-4666-8666-666666666666",
+				name: "Peanut butter",
+				quantity: 1,
+				unit: "kg",
+				domain: "food",
+				expiresAt: null,
+				nutrition: {
+					source: "user_override",
+					per100g: { energyKcal: 588 },
+					perServing: { energyKcal: 5880 },
+				},
+			} as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(
+					server,
+					"get_cargo_item",
+				)({
+					itemId: "66666666-6666-4666-8666-666666666666",
+				}),
+			);
+			expect(codes(data)).toEqual(["per_serving_equals_stock"]);
+			expect(data.nutrition.perServing.energyKcal).toBe(5880);
+		});
+	});
+
+	describe("propose_manifest_plan (#14)", () => {
+		it("never proposes a Meal with no required ingredients", async () => {
+			vi.mocked(matchMeals).mockResolvedValueOnce([
+				{
+					meal: { id: "empty", name: "Empty", ingredients: [] },
+					matchPercentage: 100,
+					canMake: true,
+					missingIngredients: [],
+				},
+				{
+					meal: {
+						id: "soup",
+						name: "Soup",
+						ingredients: [{ ingredientName: "lentils", isOptional: false }],
+					},
+					matchPercentage: 80,
+					canMake: false,
+					missingIngredients: [],
+				},
+			] as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(
+					server,
+					"propose_manifest_plan",
+				)({
+					daysAhead: 3,
+				}),
+			);
+			expect(
+				data.proposed.map((row: { mealName: string }) => row.mealName),
+			).toEqual(["Soup"]);
+			expect(data.skippedNoIngredients).toBe(1);
+			expect(matchMeals).toHaveBeenCalledWith(
+				expect.anything(),
+				"org-test-123",
+				expect.objectContaining({ mode: "delta", limit: 200 }),
+			);
 		});
 	});
 
@@ -2627,6 +2934,14 @@ describe("MCP tools", () => {
 		});
 
 		it("writes a lone semantic hit at the cook threshold", async () => {
+			vi.mocked(fetchOrgCargoIndex).mockResolvedValueOnce([
+				{
+					id: "33333333-3333-4333-8333-333333333333",
+					name: "rolled oats",
+					quantity: 4,
+					unit: "unit",
+				},
+			] as never);
 			vi.mocked(findSimilarCargoBatch).mockResolvedValueOnce(
 				new Map([
 					[
@@ -2662,6 +2977,141 @@ describe("MCP tools", () => {
 				quantity: 3,
 			});
 		});
+
+		// #13: exact names that SQLite lower() misses, and unrelated hits.
+		const MILK_ID = "44444444-4444-4444-8444-444444444444";
+		const CREME_ID = "55555555-5555-4555-8555-555555555555";
+		const pantry = [
+			{ id: MILK_ID, name: "Whole milk", quantity: 800, unit: "ml" },
+			// Decomposed accents and a trailing space, as an import can store it.
+			{
+				id: CREME_ID,
+				name: "Cre\u0300me frai\u0302che ",
+				quantity: 200,
+				unit: "g",
+			},
+		];
+
+		it.each([
+			["lowercase with extra spaces", "  whole   MILK ", MILK_ID],
+			["accents typed composed", "CRÈME FRAÎCHE", CREME_ID],
+			["accents left out", "creme fraiche", CREME_ID],
+		])("applies an exact name: %s", async (_label, name, id) => {
+			vi.mocked(fetchOrgCargoIndex).mockResolvedValueOnce(pantry as never);
+			const row = pantry.find((item) => item.id === id);
+			vi.mocked(getCargoItem).mockResolvedValueOnce(row as never);
+			vi.mocked(updateItem).mockResolvedValueOnce({
+				...row,
+				quantity: (row?.quantity ?? 0) - 1,
+			} as never);
+			const server = makeServer();
+			const envelope = parseEnvelope(
+				await getToolHandler(server, "adjust_cargo_item")({ name, delta: -1 }),
+			);
+			expect(envelope.data).toMatchObject({ adjusted: true, id });
+			expect(updateItem).toHaveBeenCalledWith(
+				expect.anything(),
+				"org-test-123",
+				id,
+				expect.objectContaining({ quantity: (row?.quantity ?? 0) - 1 }),
+				expect.anything(),
+			);
+			expect(findSimilarCargoBatch).not.toHaveBeenCalled();
+		});
+
+		it("applies a single line with the same food name (plural, order)", async () => {
+			vi.mocked(fetchOrgCargoIndex).mockResolvedValueOnce([
+				{ id: MILK_ID, name: "Tomatoes", quantity: 6, unit: "unit" },
+			] as never);
+			vi.mocked(getCargoItem).mockResolvedValueOnce({
+				id: MILK_ID,
+				name: "Tomatoes",
+				quantity: 6,
+				unit: "unit",
+			} as never);
+			vi.mocked(updateItem).mockResolvedValueOnce({
+				id: MILK_ID,
+				name: "Tomatoes",
+				quantity: 5,
+				unit: "unit",
+			} as never);
+			const server = makeServer();
+			const envelope = parseEnvelope(
+				await getToolHandler(
+					server,
+					"adjust_cargo_item",
+				)({
+					name: "tomato",
+					delta: -1,
+				}),
+			);
+			expect(envelope.data).toMatchObject({ adjusted: true, id: MILK_ID });
+			expect(findSimilarCargoBatch).not.toHaveBeenCalled();
+		});
+
+		it("asks when two lines fold to the same name", async () => {
+			const { getCargoByIds } = await import("~/lib/cargo.server");
+			vi.mocked(fetchOrgCargoIndex).mockResolvedValueOnce([
+				{ id: MILK_ID, name: "Whole milk", quantity: 800, unit: "ml" },
+				{ id: CREME_ID, name: "WHOLE  MILK", quantity: 1, unit: "l" },
+			] as never);
+			const server = makeServer();
+			const envelope = parseEnvelope(
+				await getToolHandler(
+					server,
+					"adjust_cargo_item",
+				)({
+					name: "whole milk",
+					delta: -1,
+				}),
+			);
+			expect(envelope.data).toMatchObject({
+				adjusted: false,
+				requiresDisambiguation: true,
+			});
+			expect(envelope.data.candidates).toHaveLength(2);
+			expect(updateItem).not.toHaveBeenCalled();
+			expect(getCargoByIds).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			["rice", "Rice vinegar", 0.93],
+			["oat milk", "Whole milk", 0.86],
+			["chicken", "Chicken breast", 0.9],
+		])(
+			"refuses an unrelated food that only scores high: %s vs %s",
+			async (name, candidate, score) => {
+				const { getCargoByIds } = await import("~/lib/cargo.server");
+				vi.mocked(fetchOrgCargoIndex).mockResolvedValueOnce([
+					{ id: MILK_ID, name: candidate, quantity: 3, unit: "unit" },
+				] as never);
+				vi.mocked(findSimilarCargoBatch).mockResolvedValueOnce(
+					new Map([[name, [{ itemId: MILK_ID, score }]]]) as never,
+				);
+				vi.mocked(getCargoByIds).mockResolvedValueOnce([
+					{ id: MILK_ID, name: candidate, quantity: 3, unit: "unit" },
+				] as never);
+				const server = makeServer();
+				const envelope = parseEnvelope(
+					await getToolHandler(
+						server,
+						"adjust_cargo_item",
+					)({
+						name,
+						delta: -1,
+					}),
+				);
+				expect(envelope.data).toMatchObject({
+					adjusted: false,
+					requiresDisambiguation: true,
+					candidates: [
+						expect.objectContaining({ id: MILK_ID, matchScore: score }),
+					],
+				});
+				expect(envelope.data.note).toContain("Nothing was changed");
+				expect(updateItem).not.toHaveBeenCalled();
+			},
+		);
 	});
 
 	describe("update_meal", () => {

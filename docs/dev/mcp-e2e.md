@@ -32,7 +32,7 @@ Worker vars: `RATION_ENV=development`, `MCP_OAUTH_ENABLED=false` (API key auth o
 |------|---------|
 | `vitest.mcp-e2e.config.ts` | Vitest config for this suite only. Not part of `test:unit`. |
 | `e2e/mcp/global-setup.ts` | Bundle, Miniflare, migrations, seed, teardown. |
-| `e2e/mcp/seed.ts` | The test kitchen: user, kitchen, API key, consents, tags, Cargo, two meals with a nutrition snapshot, and a cooked Manifest entry. Fixed ids in `SEED_IDS`. |
+| `e2e/mcp/seed.ts` | The test kitchen: user, kitchen, API key, consents, tags, Cargo (including a name stored with decomposed accents and a jar whose per-serving nutrition is the whole jar), four meals (two with a nutrition snapshot, one with no ingredients, one imported chili whose numbers look wrong), and a cooked Manifest entry. Fixed ids in `SEED_IDS`. |
 | `e2e/mcp/harness.ts` | `McpTestClient` (JSON and SSE replies, session header) and the shared checks: `findDeniedKeys`, `findBadTimestamps`, `envelopeOf`. |
 | `e2e/mcp/tool-cases.ts` | One entry per `tools/call`. |
 | `e2e/mcp/mcp-tools.mcp-e2e.ts` | Transport tests (401s, `initialize`, `tools/list`) and the runner for `TOOL_CASES`. |
@@ -67,12 +67,14 @@ Worker vars: `RATION_ENV=development`, `MCP_OAUTH_ENABLED=false` (API key auth o
    Case ids must be unique. A later case can read an earlier case's data with `ctx.data(caseId)`, or its size with `ctx.bytes(caseId)`.
 4. Run `bun run test:mcp-e2e` and set `maxBytes` from the size table with some headroom.
 
+Set `freshRateWindow: true` on the first case of a block that would push a rate category over its per-minute limit. The runner then waits until 61 s after the previous call, so every window starts empty, and gives that case a longer timeout. The Phase 3 block starts with one (`adjust_cargo_item:case-and-spacing`), which adds about a minute to the run.
+
 Cases run in order against one kitchen, so a write changes what later cases see. Put a write after the reads that depend on the old state, or use its own seeded rows.
 
 For a write that takes a day (`date`, `fuelDate`), add read cases for that day and for today. A reply field only echoes the request. Quick Eat once replied with the chosen day but stored its Manifest day as today, and only a read by that day showed it (`list_nutrition_intakes:quick-eat-on-chosen-day` and `:quick-eat-not-today`).
 
 ## Limits
 
-- **Rate limits.** The worker's KV rate limits apply (per minute: about 30 list calls, 15 writes per kitchen and per key, and 120 requests per IP). One run stays well under them. If the suite grows past that, split cases across files with their own seeded key, or wait between groups.
-- **No AI or Vectorize.** Semantic search, AI recipe tools, and vector merges are not covered. Tools that only queue vector work still pass.
+- **Rate limits.** The worker's KV rate limits apply (per minute: 30 list calls, 20 search calls, 15 writes per kitchen and per key, and 120 requests per IP). The Phase 1-2 cases already make 13 writes, so the Phase 3 cases run after a `freshRateWindow` pause. Count the writes in a block before adding more; start a new block with another pause, or split cases across files with their own seeded key.
+- **No AI or Vectorize.** Semantic search, AI recipe tools, and vector merges are not covered. Tools that only queue vector work still pass. Name matching for stock writes is covered only where it needs no vectors (folded exact names and pantry keys); the semantic name-agreement gate is unit-tested in `app/lib/mcp/__tests__/`.
 - **No OAuth.** OAuth is off, so only API key auth is exercised.

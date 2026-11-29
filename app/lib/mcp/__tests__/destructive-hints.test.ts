@@ -82,9 +82,10 @@ describe("MCP destructive annotations", () => {
 		}
 	});
 
-	it("get_context describes caller identity", () => {
+	it("get_context describes how the caller signed in, without ids", () => {
 		const def = defs.find((d) => d.name === "get_context");
-		expect(def?.description).toContain("caller identity");
+		expect(def?.description).toContain("how the caller signed in");
+		expect(def?.description).toContain("returns no kitchen, user, or key ids");
 	});
 
 	it("no tool description says 'no second host approval step'", () => {

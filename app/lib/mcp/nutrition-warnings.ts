@@ -715,14 +715,29 @@ export function cargoNutritionMatchQuality(
  * - package_total: the whole stock as entered. Typed per-100 g values on a
  *   g/ml item land here (perServing is the stock, `grams` its weight), as do
  *   items with no per-100 g values.
+ * - per_100g (Chef 1.12.1 F7): a USDA match with no household portion.
+ *   There is no perServing block; per100g is the only one, `grams` is 100.
  * `per100g` is always the authoritative density; `grams` is the serving mass
- * when it is known.
+ * when it is known. For ml / l stock, `grams` is the mass at the food's
+ * density (1 l milk = 1030 g, matching per-100 g) and `ml` is the volume as
+ * entered (Chef 1.12.1 F3).
  */
 export type CargoServingBasis = {
-	basis: "household_portion" | "one_unit" | "package_total";
+	basis: "household_portion" | "one_unit" | "package_total" | "per_100g";
 	grams: number | null;
+	/** Volume as entered, for ml / l stock on a package_total serving. */
+	ml?: number;
 	description: string | null;
 };
+
+/** The stock volume in ml for ml / l Cargo, else null. */
+function stockMl(stock: CargoStock | undefined): number | null {
+	if (!stock || typeof stock.quantity !== "number") return null;
+	const unit = toSupportedUnit(stock.unit ?? "");
+	if (unit === "ml") return Math.round(stock.quantity * 100) / 100;
+	if (unit === "l") return Math.round(stock.quantity * 1000 * 100) / 100;
+	return null;
+}
 
 /** The Cargo line the nutrition belongs to, to tell a unit from the stock. */
 export type CargoStock = {
@@ -762,7 +777,13 @@ export function cargoServingBasis(
 	nutrition: unknown,
 	stock?: CargoStock,
 ): CargoServingBasis | null {
-	if (!isRecord(nutrition) || !isRecord(nutrition.perServing)) return null;
+	if (!isRecord(nutrition)) return null;
+	if (!isRecord(nutrition.perServing)) {
+		// F7: a USDA match without a household portion still says what to use.
+		return nutrition.source === "usda" && isRecord(nutrition.per100g)
+			? { basis: "per_100g", grams: 100, description: null }
+			: null;
+	}
 	const per100g = isRecord(nutrition.per100g) ? nutrition.per100g : null;
 	const mass = isRecord(nutrition.mass) ? nutrition.mass : null;
 	const grams =
@@ -784,15 +805,23 @@ export function cargoServingBasis(
 				grams != null &&
 				Math.abs(grams - whole) <= Math.max(1, whole * 0.02));
 		if (isWholeStock) {
+			const ml = stockMl(stock);
 			return {
 				basis: "package_total",
 				grams: whole ?? grams,
+				...(ml != null ? { ml } : {}),
 				description: null,
 			};
 		}
 		return { basis: "one_unit", grams, description: null };
 	}
-	return { basis: "package_total", grams: null, description: null };
+	const ml = stockMl(stock);
+	return {
+		basis: "package_total",
+		grams: null,
+		...(ml != null ? { ml } : {}),
+		description: null,
+	};
 }
 
 /**

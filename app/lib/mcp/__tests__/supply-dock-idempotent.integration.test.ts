@@ -383,7 +383,7 @@ describe("complete_supply_list is atomic and idempotent (Chef 1.12.1 F1)", () =>
 			{ itemIds: [ZORB_ID], waitUntil: (p) => background.push(p) },
 		);
 		// The reply came back while every USDA lookup is still held.
-		expect(reply.items?.[0]).toMatchObject({
+		expect((reply as { items?: unknown[] }).items?.[0]).toMatchObject({
 			status: "created",
 			nutritionOutcome: { status: "pending" },
 		});

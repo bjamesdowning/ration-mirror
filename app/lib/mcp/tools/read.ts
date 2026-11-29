@@ -273,7 +273,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_context",
 			description:
-				"Call first. Returns how the caller signed in (authMethod; keyName only for a named API key, OAuth sign-ins usually have no keyName), scopes, capabilities, onboarding, plan and credits, today's dates, versions (versions.toolsList changes when this tool list changes: list tools again), and next steps. It returns no kitchen, user, or key ids. For kitchen status use get_kitchen_summary.",
+				"Call first. Returns how the caller signed in (authMethod; keyName only for a named API key, OAuth sign-ins usually have no keyName), scopes, capabilities, onboarding, plan and credits, today's dates, versions (versions.toolsList fingerprints the current tool list; if it differs from the list you cached, list tools again), and next steps. It returns no kitchen, user, or key ids. For kitchen status use get_kitchen_summary.",
 			inputSchema: z.object({}),
 			scopes: ["mcp:read"],
 			rateLimitCategory: "mcp_list",
@@ -613,7 +613,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_cargo_item",
 			description:
-				"One Cargo item by id: name, quantity, unit, domain, tags, expiresAt and nutrition. nutrition.per100g is authoritative; perServing covers serving.basis (household_portion, one_unit, or package_total for the whole stock). Scale from per100g when you know the grams eaten. Confirm any nutritionWarnings with the person.",
+				"One Cargo item by id: name, quantity, unit, domain, tags, expiresAt and nutrition. nutrition.per100g is authoritative; perServing covers serving.basis (household_portion, one_unit, package_total for the whole stock, or per_100g when only per100g is known). serving.grams is mass (ml/l stock at the food density); serving.ml is the volume as entered. Scale from per100g when you know the grams eaten. Confirm any nutritionWarnings with the person.",
 			inputSchema: z.object({
 				itemId: UuidSchema.describe("Cargo item id"),
 			}),
@@ -766,6 +766,8 @@ export function createReadToolDefs(env: McpToolsEnv) {
 							unit: i.unit,
 							domain: i.domain,
 							isPurchased: i.isPurchased,
+							// Chef 1.12.1 F5: the Cargo line this item was planned from.
+							sourceCargoId: i.sourceCargoId ?? null,
 							...(a.includeSourceMeals === true
 								? { sourceMeals: i.sourceMealNames }
 								: {}),

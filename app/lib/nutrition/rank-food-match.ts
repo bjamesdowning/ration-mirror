@@ -471,3 +471,94 @@ export function pickBestFoodMatch(
 function isFoundationDataType(dataType: string | undefined): boolean {
 	return dataType === "foundation_food" || dataType === "foundation";
 }
+
+/**
+ * Forms of a food that are a different product to cook or log with: "Milk,
+ * dry" or "Buttermilk" are not what "whole milk" means. search_foods pushes
+ * them down unless the query names the form (Chef 1.12.0 item 7).
+ */
+const FOOD_SEARCH_VARIANT_TOKENS = new Set([
+	"buttermilk",
+	"chocolate",
+	"condensed",
+	"dehydrated",
+	"dried",
+	"dry",
+	"evaporated",
+	"imitation",
+	"malted",
+	"powder",
+	"powdered",
+]);
+const FOOD_SEARCH_VARIANT_PENALTY = 300;
+/** Scores this close count as a tie and fall to the tie-breakers. */
+const FOOD_SEARCH_TIE_BUCKET = 25;
+
+const DATA_TYPE_ORDER: Record<string, number> = {
+	foundation_food: 0,
+	foundation: 0,
+	sr_legacy_food: 1,
+	sr_legacy: 1,
+	survey_fndds_food: 2,
+	branded_food: 3,
+};
+
+export type FoodSearchRanked<T> = T & {
+	/** Score after the variant penalty; the sort key. */
+	searchScore: number;
+	/** 0–1: the best candidate's normalised score, scaled by each score. */
+	matchScore: number;
+};
+
+/**
+ * Order USDA candidates for search_foods (Chef 1.12.0 item 7). The match
+ * scorer saturates (most "whole milk" rows score the same), so: a variant
+ * penalty (dry, powder, buttermilk… unless asked for), then ties broken by
+ * USDA data type (Foundation, SR Legacy, Survey, Branded), fewer words the
+ * query did not ask for, and fdcId. `matchScore` keeps the best one's
+ * normalised score and scales the rest by their score, so they differ.
+ */
+export function rankFoodSearchCandidates<
+	T extends FoodMatchCandidate & { score: number },
+>(normalizedQuery: string, candidates: readonly T[]): FoodSearchRanked<T>[] {
+	const qTokens = tokenize(normalizeForMatch(normalizedQuery));
+	const scored = candidates
+		.filter((c) => Number.isFinite(c.score))
+		.map((c) => {
+			const descTokens = tokenize(normalizeForMatch(c.description));
+			let variants = 0;
+			let extra = 0;
+			for (const token of descTokens) {
+				const asked = tokenSetHas(qTokens, token);
+				if (!asked) extra += 1;
+				if (!asked && FOOD_SEARCH_VARIANT_TOKENS.has(token)) variants += 1;
+			}
+			return {
+				candidate: c,
+				searchScore: c.score - variants * FOOD_SEARCH_VARIANT_PENALTY,
+				extra,
+				typeRank: DATA_TYPE_ORDER[c.dataType ?? ""] ?? 4,
+			};
+		});
+	scored.sort(
+		(a, b) =>
+			Math.round(b.searchScore / FOOD_SEARCH_TIE_BUCKET) -
+				Math.round(a.searchScore / FOOD_SEARCH_TIE_BUCKET) ||
+			a.typeRank - b.typeRank ||
+			a.extra - b.extra ||
+			b.searchScore - a.searchScore ||
+			a.candidate.fdcId - b.candidate.fdcId,
+	);
+	const best = scored[0]?.searchScore ?? 0;
+	const bestNormalised = normalizeFoodMatchScore(best);
+	return scored.map((row) => ({
+		...row.candidate,
+		searchScore: row.searchScore,
+		matchScore:
+			best > 0
+				? Math.round(
+						bestNormalised * Math.max(0, row.searchScore / best) * 1000,
+					) / 1000
+				: 0,
+	}));
+}

@@ -9,6 +9,7 @@ vi.mock("~/lib/cargo.server", () => ({
 	getCargoByIds: vi.fn(),
 	getCargoItem: vi.fn(),
 	findCargoByExactName: vi.fn().mockResolvedValue(null),
+	findCargoNameContainsCandidates: vi.fn().mockResolvedValue([]),
 	getCargoPage: vi.fn(),
 	getExpiringCargo: vi.fn().mockResolvedValue([]),
 	getExpiredCargo: vi.fn().mockResolvedValue([]),
@@ -225,6 +226,7 @@ const {
 	updateSupplyItem,
 	deleteSupplyItem,
 	createSupplyListFromSelectedMeals,
+	completeSupplyList,
 } = await import("~/lib/supply.server");
 const { drizzle } = await import("drizzle-orm/d1");
 const { findSimilarCargoBatch } = await import("~/lib/vector.server");
@@ -404,8 +406,40 @@ describe("MCP tools", () => {
 				expect.anything(),
 				"org-test-123",
 				["rice"],
-				{ topK: 5, threshold: 0.6, floor: "recall" },
+				{ topK: 15, threshold: 0.6, floor: "recall" },
 			);
+		});
+
+		it("finds a Cargo line by contained name when its vector is missing or a deleted line outranks it (Chef 1.12.0 item 2)", async () => {
+			// Vectorize still returns a deleted line (ghost) and nothing for the
+			// live "QA120 Whole milk"; the lexical tier must still find it.
+			vi.mocked(findSimilarCargoBatch).mockResolvedValueOnce(
+				new Map([
+					["QA120 milk", [{ itemId: "ghost-deleted", score: 0.97 }]],
+				]) as never,
+			);
+			const { getCargoByIds, findCargoNameContainsCandidates } = await import(
+				"~/lib/cargo.server"
+			);
+			vi.mocked(getCargoByIds).mockResolvedValueOnce([] as never);
+			vi.mocked(findCargoNameContainsCandidates).mockResolvedValueOnce([
+				{ id: "whole-milk", name: "QA120 Whole milk", quantity: 1, unit: "l" },
+				{ id: "oat-milk", name: "QA120 Oat milk", quantity: 1, unit: "l" },
+			] as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(
+					server,
+					"search_ingredients",
+				)({ query: "QA120 milk" }),
+			);
+			expect(data.matches).toEqual([
+				expect.objectContaining({
+					id: "whole-milk",
+					reason: "contained_name",
+					cookMatch: true,
+				}),
+			]);
 		});
 
 		it("does not claim cargo customFields and states the plan window", async () => {
@@ -1035,6 +1069,104 @@ describe("MCP tools", () => {
 			expect(result.content[0]?.text).toContain(
 				"Could not locate or create supply list",
 			);
+		});
+
+		it("links the line to a Cargo item in the same kitchen (Chef 1.12.0 item 1)", async () => {
+			const cargoId = "11111111-1111-4111-8111-111111111111";
+			const { getCargoByIds } = await import("~/lib/cargo.server");
+			vi.mocked(getCargoByIds).mockResolvedValueOnce([
+				{ id: cargoId, name: "Whole milk" },
+			] as never);
+			vi.mocked(ensureSupplyList).mockResolvedValueOnce({
+				id: "list-1",
+			} as never);
+			vi.mocked(addSupplyItem).mockResolvedValueOnce({
+				id: "item-1",
+				name: "milk",
+				quantity: 1,
+				unit: "l",
+				sourceCargoId: cargoId,
+			} as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(
+					server,
+					"add_supply_item",
+				)({ name: "milk", quantity: 1, unit: "l", cargoId }),
+			);
+			expect(getCargoByIds).toHaveBeenCalledWith(
+				expect.anything(),
+				"org-test-123",
+				[cargoId],
+			);
+			expect(addSupplyItem).toHaveBeenCalledWith(
+				expect.anything(),
+				"org-test-123",
+				"list-1",
+				expect.objectContaining({ sourceCargoId: cargoId }),
+			);
+			expect(data.sourceCargoId).toBe(cargoId);
+		});
+
+		it("refuses a cargoId from another kitchen and changes nothing (Chef 1.12.0 item 1)", async () => {
+			const { getCargoByIds } = await import("~/lib/cargo.server");
+			vi.mocked(getCargoByIds).mockResolvedValueOnce([] as never);
+			const server = makeServer();
+			const env = parseEnvelope(
+				await getToolHandler(
+					server,
+					"add_supply_item",
+				)({
+					name: "milk",
+					cargoId: "22222222-2222-4222-8222-222222222222",
+				}),
+			);
+			expect(env.ok).toBe(false);
+			expect(env.error.code).toBe("not_found");
+			expect(env.error.details).toEqual({ field: "cargoId" });
+			expect(addSupplyItem).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("complete_supply_list (Chef 1.12.0 items 4, 10, 12)", () => {
+		it("passes itemIds through and adds nutrition hints to new lines", async () => {
+			const itemId = "33333333-3333-4333-8333-333333333333";
+			vi.mocked(ensureSupplyList).mockResolvedValueOnce({
+				id: "list-1",
+			} as never);
+			vi.mocked(completeSupplyList).mockResolvedValueOnce({
+				docked: 1,
+				items: [
+					{
+						name: "QA120 rice",
+						quantity: 1,
+						unit: "kg",
+						status: "created",
+						matchedBy: null,
+						created: { id: "c1", name: "QA120 rice" },
+						nutritionOutcome: { status: "no_nutrition", description: null },
+					},
+				],
+				skippedItemIds: [],
+			} as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(
+					server,
+					"complete_supply_list",
+				)({ confirm: true, itemIds: [itemId] }),
+			);
+			expect(completeSupplyList).toHaveBeenCalledWith(
+				expect.anything(),
+				"org-test-123",
+				"list-1",
+				expect.anything(),
+				{ itemIds: [itemId] },
+			);
+			expect(data.items[0]).toMatchObject({
+				matchedBy: null,
+				nutritionWarnings: [expect.objectContaining({ code: "no_nutrition" })],
+			});
 		});
 	});
 
@@ -2310,8 +2442,15 @@ describe("MCP tools", () => {
 					itemId: "66666666-6666-4666-8666-666666666666",
 				}),
 			);
-			expect(codes(data)).toEqual(["per_serving_equals_stock"]);
+			// Chef 1.12.0 item 8: typed per-100 g values on a kg item are scaled
+			// to the whole stock by the server; that is not a mistake to flag.
+			expect(codes(data)).toEqual([]);
 			expect(data.nutrition.perServing.energyKcal).toBe(5880);
+			expect(data.nutrition.serving).toEqual({
+				basis: "package_total",
+				grams: 1000,
+				description: null,
+			});
 		});
 	});
 
@@ -3491,8 +3630,18 @@ describe("MCP tools", () => {
 			expect(checkBalance).not.toHaveBeenCalled();
 		});
 
-		it("registered tools exactly match MCP_TOOL_GROUPS (no drift)", () => {
-			const server = makeServer();
+		it("registered tools exactly match MCP_TOOL_GROUPS with every feature on (no drift)", async () => {
+			const flags = await import("~/lib/feature-flags/flags.server");
+			vi.mocked(flags.isFeatureEnabled).mockResolvedValue(true);
+			const server = new McpServer({ name: "test", version: "1.0.0" });
+			try {
+				await registerTools(server, {
+					...createMockEnv(),
+					__mcp: {},
+				} as unknown as Parameters<typeof registerTools>[1]);
+			} finally {
+				vi.mocked(flags.isFeatureEnabled).mockResolvedValue(false);
+			}
 			const registered = Object.keys(
 				(
 					server as unknown as {
@@ -3502,7 +3651,8 @@ describe("MCP tools", () => {
 			).sort();
 			const advertised = MCP_TOOL_GROUPS.flatMap((g) => [...g.tools]).sort();
 			// Drift is bidirectional: agents should not see ghost tools, and
-			// real tools should be discoverable via /.well-known.
+			// real tools (including feature-gated ones, Chef 1.12.0 item 5)
+			// should be discoverable via /.well-known.
 			expect(registered).toEqual(advertised);
 		});
 

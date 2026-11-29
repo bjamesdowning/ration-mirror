@@ -43,10 +43,12 @@ export const MealGenerateRequestSchema = z
 export type MealGenerateRequest = z.infer<typeof MealGenerateRequestSchema>;
 
 export const MealIngredientSchema = z.object({
+	// Chef 1.12.0 item 13: keep the person's casing ("Greek yogurt") for
+	// display. Matching folds case itself (normalizeForCargoKey et al.).
 	ingredientName: z
 		.string()
 		.min(1, "Ingredient name is required")
-		.transform((v) => v.toLowerCase()),
+		.transform((v) => v.trim()),
 	quantity: z.coerce.number().nonnegative("Quantity must be zero or greater"),
 	unit: z
 		.union([UnitSchema, z.string().min(1)])

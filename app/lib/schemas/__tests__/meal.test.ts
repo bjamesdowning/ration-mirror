@@ -20,10 +20,13 @@ describe("MealIngredientSchema", () => {
 		expect(result.success).toBe(true);
 	});
 
-	it("lowercases ingredientName", () => {
-		const result = MealIngredientSchema.safeParse(validIngredient);
-		if (result.success)
-			expect(result.data.ingredientName).toBe("chicken breast");
+	it("keeps the person's ingredientName casing, trimmed (Chef 1.12.0 item 13)", () => {
+		const result = MealIngredientSchema.safeParse({
+			...validIngredient,
+			ingredientName: "  Greek Yogurt ",
+		});
+		expect(result.success).toBe(true);
+		if (result.success) expect(result.data.ingredientName).toBe("Greek Yogurt");
 	});
 
 	it("normalises unit aliases (grams → g)", () => {

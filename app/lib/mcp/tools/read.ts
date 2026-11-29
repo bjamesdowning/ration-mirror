@@ -11,6 +11,7 @@ import { getUserSettings } from "../../auth.server";
 import {
 	type CargoPageCursor,
 	findCargoByExactName,
+	findCargoNameContainsCandidates,
 	getCargoByIds,
 	getCargoItem,
 	getCargoPage,
@@ -67,9 +68,11 @@ import {
 	NAME_SEARCH_RECALL_THRESHOLD,
 	rankIngredientSearchHits,
 	STOCK_NAME_MATCH_THRESHOLD,
+	stockNamesAgree,
 } from "../name-match";
 import {
 	agentCargoNutrition,
+	agentMealNutrition,
 	cargoNutritionWarnings,
 	mealNutritionWarnings,
 	withNutritionWarnings,
@@ -93,6 +96,8 @@ const MAX_PAGE_LIMIT = 200;
 const SUPPLY_LIST_PAGE_DEFAULT = 50;
 const SUPPLY_LIST_PAGE_MAX = 100;
 const SEARCH_EXACT_RECENT_MS = 5 * 60 * 1000;
+/** Extra vector hits fetched so deleted (ghost) lines cannot crowd out live ones. */
+const SEARCH_GHOST_HEADROOM = 10;
 const MAX_MATCH_MEALS_LIMIT = 50;
 const MAX_EXPIRING_DAYS = 90;
 const MAX_EXPIRING_ITEMS = 200;
@@ -267,7 +272,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_context",
 			description:
-				"Return how the caller signed in (authMethod, plus keyName for an API key with a readable name; OAuth sign-ins usually have no keyName, so do not rely on it), scopes, capabilities, onboarding, a slim kitchen tier/credits snapshot, temporal (today and expiry semantics), the MCP version, versions.toolsList (a fingerprint of the tool list; if it differs from the one you saw with your cached tools/list, list tools again), and suggested next actions. It returns no kitchen, user, or key ids. For full pantry/manifest/supply status prefer get_kitchen_summary.",
+				"Call first. Returns how the caller signed in (authMethod; keyName only for a named API key, OAuth sign-ins usually have no keyName), scopes, capabilities, onboarding, plan and credits, today's dates, versions (versions.toolsList changes when this tool list changes: list tools again), and next steps. It returns no kitchen, user, or key ids. For kitchen status use get_kitchen_summary.",
 			inputSchema: z.object({}),
 			scopes: ["mcp:read"],
 			rateLimitCategory: "mcp_list",
@@ -355,7 +360,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "search_ingredients",
-			description: `Search pantry (Cargo) items by name. An exact pantry name (case-insensitive) comes first, then semantic matches (recall threshold ${NAME_SEARCH_RECALL_THRESHOLD}) highest matchScore first. Each hit has matchScore, reason (exact_name, semantic_match, name_disagrees, below_cook_threshold) and cookMatch: true only when matchScore is at least ${STOCK_NAME_MATCH_THRESHOLD} (the cook threshold) and the name agrees with the query ('milk' can be 'Whole milk'; 'rice' is never 'Rice vinegar'). cookMatch false is a recall hint and does not change stock.`,
+			description: `Search Cargo by name: exact name first, then semantic matches (from ${NAME_SEARCH_RECALL_THRESHOLD}). Each hit has matchScore, reason and cookMatch (true at ${STOCK_NAME_MATCH_THRESHOLD} or above with agreeing names; 'rice' is never 'Rice vinegar').`,
 			inputSchema: z.object({
 				query: z.string().min(1).describe("The ingredient to search for"),
 				topK: z
@@ -371,16 +376,22 @@ export function createReadToolDefs(env: McpToolsEnv) {
 			audit: false,
 			handler: async (ctx, a) => {
 				const topK = a.topK ?? 5;
-				const [results, exact] = await Promise.all([
+				const [results, exact, containsRows] = await Promise.all([
 					findSimilarCargoBatch(env, ctx.organizationId, [a.query], {
-						topK,
+						// Chef 1.12.0 item 2: over-fetch, because Vectorize can still
+						// return deleted lines that are dropped below.
+						topK: Math.min(topK + SEARCH_GHOST_HEADROOM, 20),
 						threshold: NAME_SEARCH_RECALL_THRESHOLD,
 						floor: "recall",
 					}),
 					findCargoByExactName(env.DB, ctx.organizationId, a.query),
+					findCargoNameContainsCandidates(env.DB, ctx.organizationId, a.query),
 				]);
+				const contained = containsRows.filter((row) =>
+					stockNamesAgree(a.query, row.name),
+				);
 				const vectorMatches = results.get(a.query) || [];
-				if (vectorMatches.length === 0 && !exact) {
+				if (vectorMatches.length === 0 && !exact && contained.length === 0) {
 					return ok(
 						"search_ingredients",
 						{ matches: [] },
@@ -411,6 +422,8 @@ export function createReadToolDefs(env: McpToolsEnv) {
 						score: scoreByItemId.get(row.id) ?? 0,
 					})),
 					topK,
+					undefined,
+					contained,
 				);
 				const exactCreatedMs = exact
 					? exact.createdAt instanceof Date
@@ -440,7 +453,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "list_inventory",
 			description:
-				"Retrieve ingredients in the pantry. Cursor-paginated: pass `cursor` from a previous response to fetch the next page. Default limit 100, max 200. Optional UTC expiry filters and expiresAt sort, `nameContains` (case-insensitive substring) and `tag` (one tag slug). expiresAt is an ISO-8601 string or null. Includes the nutrition snapshot when present; pass includeNutrition:false for a lighter page when you only need names and quantities. Keep the same filters when you pass a cursor. nutritionWarnings (only when present) flags numbers that look wrong; confirm them with the person before relying on them.",
+				"Cargo items, cursor-paginated (default 100, max 200); keep the same filters with a cursor. Filters: expiry (UTC), nameContains, tag; sort by expiresAt. Includes nutrition unless includeNutrition:false. Confirm any nutritionWarnings with the person.",
 			inputSchema: z.object({
 				domain: z
 					.enum(["food", "household", "alcohol"])
@@ -595,7 +608,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_cargo_item",
 			description:
-				"Fetch one pantry item by id (name, quantity, unit, domain, tags, expiresAt, and nutrition when present). Useful before update_cargo_item. nutrition.per100g is the authoritative per-100 g (or 100 ml) value. nutrition.perServing, when set, covers what nutrition.serving.basis says: household_portion (a USDA household serving of serving.grams, e.g. 30 g), one_unit (one counted unit, from gramsPerUnit) or package_total (the whole item as entered). Scale from per100g when you know the grams eaten. nutritionWarnings (only when present) flags numbers that look wrong; confirm them with the person before relying on them.",
+				"One Cargo item by id: name, quantity, unit, domain, tags, expiresAt and nutrition. nutrition.per100g is authoritative; perServing covers serving.basis (household_portion, one_unit, or package_total for the whole stock). Scale from per100g when you know the grams eaten. Confirm any nutritionWarnings with the person.",
 			inputSchema: z.object({
 				itemId: UuidSchema.describe("Cargo item id"),
 			}),
@@ -626,7 +639,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 					expiresAt: item.expiresAt,
 					...(item.nutrition
 						? {
-								nutrition: agentCargoNutrition(item.nutrition),
+								nutrition: agentCargoNutrition(item.nutrition, item),
 								...withNutritionWarnings(cargoNutritionWarnings(item)),
 							}
 						: {}),
@@ -636,7 +649,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_supply_list",
 			description:
-				"Retrieve Live Supply, or a Saved list when listId is set and the supply list library is enabled. Cursor-paginated (default 50, max 100). sourceMeals is omitted unless includeSourceMeals is true. Item ids feed update_supply_item, mark_supply_purchased_bulk, and remove_supply_item (Live only).",
+				"The Live Supply List, or a saved list with listId. Cursor-paginated (default 50, max 100). Item ids feed update_supply_item, mark_supply_purchased_bulk, remove_supply_item and complete_supply_list.",
 			inputSchema: z.object({
 				listId: UuidSchema.optional(),
 				limit: z
@@ -763,7 +776,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_meal_plan",
 			description:
-				"Retrieve the user's meal plan. days defaults to 7 (inclusive, max 14). When startDate is omitted, the window starts on the kitchen's local today, or today UTC when the kitchen has no time zone yet. Stored dates are not rewritten. Returns scheduled meals by date and slot (breakfast, lunch, dinner, snack), including cookedAt/consumedAt. status is planned or cooked for the household: cooked when cookedAt or a legacy consumedAt is set. Cooking is not eating. gramsPerServing is recipe-ingredient mass per serving when known — use it to convert plated grams/oz for log_manifest_intake; do not invent grams if it is null. When nutrition-manifest is on, the key has mcp:nutrition:read, and intake consent exists, each entry includes the caller's personalIntake and loggedByYou (true only after that caller logs a serving). Callers without that gate never receive loggedByYou. Pantry expiry stays on UTC calendar days.",
+				"The Manifest: scheduled Meals by date and slot for days (defaults to 7, max 14) from startDate (default the kitchen's today, or today UTC without a zone). status is planned or cooked. Cooking is not eating. gramsPerServing (when known) converts plated grams for log_manifest_intake; never invent it. With nutrition read scope and consent, entries include the caller's personalIntake and loggedByYou.",
 			inputSchema: z.object({
 				startDate: z
 					.string()
@@ -843,7 +856,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "list_meals",
 			description:
-				"Galley index (cursor-paginated, default limit 100, max 200). Returns id, name, type, servings, domain, tag slugs, and compact per-serving nutrition. Ingredients are omitted unless includeIngredients is true. Directions and attributions are on get_meal. nutritionWarnings (only when present) flags numbers that look wrong; confirm them with the person before relying on them.",
+				"Galley index, cursor-paginated (default 100, max 200): id, name, type, servings, domain, tags and per-serving nutrition. includeIngredients adds Ingredients; directions are on get_meal.",
 			inputSchema: z.object({
 				tag: z.string().optional(),
 				domain: z.enum(["food", "household", "alcohol"]).optional(),
@@ -937,7 +950,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_meal",
 			description:
-				"Fetch one Galley meal by id, including directions, ingredients, equipment, and nutrition attributions. Use list_meals to choose an id. nutritionWarnings (only when present) flags numbers that look wrong; confirm them with the person before relying on them.",
+				"One Galley Meal by id, with directions, Ingredients, equipment and nutrition attributions. Confirm any nutritionWarnings with the person.",
 			inputSchema: z.object({
 				mealId: UuidSchema.describe("Meal id from list_meals"),
 			}),
@@ -972,7 +985,9 @@ export function createReadToolDefs(env: McpToolsEnv) {
 						isOptional: i.isOptional ?? false,
 						orderIndex: i.orderIndex ?? 0,
 					})),
-					...(meal.nutrition ? { nutrition: meal.nutrition } : {}),
+					...(meal.nutrition
+						? { nutrition: agentMealNutrition(meal.nutrition) }
+						: {}),
 					...(meal.nutritionStatus
 						? { nutritionStatus: meal.nutritionStatus }
 						: {}),
@@ -990,7 +1005,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "match_meals",
 			description:
-				"Find meals that can be made with the current pantry. Use 'strict' for fully cookable, 'delta' to see partial matches with what's missing. When the user has allergens configured, each result includes allergenFlags; use allergenPolicy 'exclude' to omit unsafe meals. Each result includes servings, nutritionStatus, and compact nutrition.perServing (energyKcal, proteinG, carbsG, fatG, fiberG) plus coverage when known — no attributions. Use with get_nutrition_summary.vsGoal when the user asks what to eat that fits remaining calories. Optional maxEnergyKcal excludes meals whose known per-serving energy is greater than the cap; meals with unknown kcal stay in the list. Meals with no required ingredients are never listed in strict mode; in delta mode they come last with needsIngredients:true, canMake:false and matchPercentage 0. nutritionWarnings (only when present) flags numbers that look wrong; confirm them with the person before relying on them.",
+				"Galley Meals cookable from Cargo: strict (fully cookable) or delta (partial, with what is missing). Results carry servings, per-serving nutrition, and allergenFlags when allergens are set; allergenPolicy exclude drops unsafe Meals. maxEnergyKcal drops Meals above the cap (unknown kcal stays). Meals with no required Ingredients: never in strict, last in delta. Pair with get_nutrition_summary.vsGoal for 'what fits'.",
 			inputSchema: z.object({
 				mode: z.enum(["strict", "delta"]).optional().default("strict"),
 				minMatch: z.number().min(0).max(100).optional().default(50),
@@ -1105,7 +1120,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_expiring_items",
 			description:
-				"FUTURE window only: list pantry items expiring today through N days ahead (UTC calendar days). Defaults to the user's expirationAlertDays when days is omitted. Already-expired items are in get_expired_items. Useful for reducing food waste and planning rescue meals.",
+				"Cargo items expiring from today through N days ahead (UTC days; default the person's alert window). Already expired items are in get_expired_items.",
 			inputSchema: z.object({
 				days: z
 					.number()
@@ -1144,7 +1159,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_expired_items",
 			description:
-				"List ALL pantry items whose expiry date is before today (UTC calendar days). No time window by default — expired is expired, regardless of age or stored status. Optional daysBack filters a lookback window. Per-item status is display nuance only. Useful for waste cleanup.",
+				"All Cargo items whose expiry date is before today (UTC days). Optional daysBack limits the lookback.",
 			inputSchema: z.object({
 				daysBack: z
 					.number()
@@ -1188,7 +1203,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_kitchen_summary",
 			description:
-				"Single-call operational snapshot: temporal context, tier/credits/capacity, cargo stats with expiring/expired previews, meal plan entries, and active supply list preview. Prefer this for 'how is my kitchen?' before fanning out to granular tools. Meal plan status is planned or cooked (cookedAt or legacy consumedAt). Cooking is not eating. loggedByYou is included only when nutrition-manifest is on, the key has mcp:nutrition:read, and intake consent exists; it is the caller's own plate-up. When mcp:nutrition:read is granted and nutrition flags are on, includes personalNutritionToday (caller-only consumed/goal/vsGoal for the kitchen's local today, or today UTC when no zone is stored) — never household-shared. Pantry expiry stays on UTC calendar days.",
+				"One-call snapshot: dates, plan and capacity, Cargo stats with expiring and expired previews, Manifest entries and the Live Supply List. Manifest status is planned or cooked; cooking is not eating. With nutrition read scope and consent it adds the caller's own personalNutritionToday and loggedByYou.",
 			inputSchema: z.object({
 				manifestDays: z
 					.number()

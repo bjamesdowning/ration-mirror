@@ -14,7 +14,7 @@ export function createBillingToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_billing_summary",
 			description:
-				"Return the caller's live billing and account snapshot: subscription tier, renewal/end date, credit balance, org role, subscription store, and links for pricing or managing billing. Call when the user asks about subscription, credits, renewal, cancellation, billing portal, or account limits.",
+				"The caller's plan, renewal or end date, credit balance, kitchen role, store, and billing links. Use for questions about subscription, credits or limits.",
 			inputSchema: z.object({}),
 			scopes: ["mcp:read"],
 			rateLimitCategory: "mcp_list",

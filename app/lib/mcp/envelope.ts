@@ -209,6 +209,41 @@ export function featureDisabled(
 	});
 }
 
+/** Dotted path for a Zod issue (`items.0.quantity`), or `arguments` for the root. */
+function zodIssuePath(path: readonly PropertyKey[]): string {
+	const parts = path.map((part) => String(part));
+	return parts.length > 0 ? parts.join(".") : "arguments";
+}
+
+/**
+ * Tool arguments failed the tool's input schema (#17).
+ *
+ * Returned as a normal `isError` tool result, not a JSON-RPC -32602, so the
+ * model sees it and can fix the named field. Nothing ran (`no_effect`).
+ */
+export function toolInputError(
+	tool: string,
+	error: z.ZodError,
+): ToolEnvelope<never> {
+	const fields: Record<string, string> = {};
+	for (const issue of error.issues) {
+		const key = zodIssuePath(issue.path);
+		if (!(key in fields)) fields[key] = issue.message;
+		if (Object.keys(fields).length >= 8) break;
+	}
+	const keys = Object.keys(fields);
+	const field = keys[0] ?? "arguments";
+	const message =
+		keys.length > 0
+			? keys.map((key) => `${key}: ${fields[key]}`).join("; ")
+			: "Invalid arguments.";
+	return err(tool, "invalid_input", message, {
+		details: { field, fields },
+		recoveryHint: `Fix ${keys.length > 0 ? keys.join(", ") : "the arguments"} and call ${tool} again. Nothing was changed.`,
+		outcome: "no_effect",
+	});
+}
+
 /** Trim Zod failures to field keys and first message per field (no formErrors blob). */
 export function zodValidationDetails(
 	error: z.ZodError,

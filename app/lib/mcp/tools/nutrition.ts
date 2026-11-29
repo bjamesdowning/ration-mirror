@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { isFeatureEnabled } from "../../feature-flags/flags.server";
 import { ensureMealPlan } from "../../manifest.server";
+import { fuelEntryIdsForIntakes } from "../../nutrition/diary.server";
 import {
 	serializeNutritionGoal,
 	serializeNutritionSummary,
@@ -77,7 +78,7 @@ const intakePortionSchema = z
 			.min(INTAKE_SERVINGS_MIN)
 			.max(INTAKE_SERVINGS_MAX)
 			.optional()
-			.describe("Recipe servings eaten (0.01–100). Use this or amount+unit."),
+			.describe("Meal servings eaten (0.01–100). Use this or amount+unit."),
 		amount: z
 			.number()
 			.positive()
@@ -92,12 +93,22 @@ const intakePortionSchema = z
 	})
 	.superRefine(refineIntakeAmountFields);
 
+/** Nutrition reads are listed when goals or the Manifest nutrition view is on. */
+async function nutritionReadListed(env: McpToolsEnv): Promise<boolean> {
+	const flagContext = resolveAgentFlagContext(env, env.__mcp);
+	const [goalsOn, manifestOn] = await Promise.all([
+		isFeatureEnabled(env, "nutrition-goals", flagContext),
+		isFeatureEnabled(env, "nutrition-manifest", flagContext),
+	]);
+	return goalsOn || manifestOn;
+}
+
 export function createNutritionToolDefs(env: McpToolsEnv) {
 	return [
 		defineSharedTool({
 			name: "get_nutrition_summary",
 			description:
-				"Return the caller's personal daily nutrition intake totals (energy, macros, optional fiberG) for a date range, plus the active goal when set. Use this when the user asks remaining calories or whether a meal fits their budget — read vsGoal for the last day and days[].vsGoal for each day; do not subtract consumed from target yourself. from/to default to the kitchen's local today (temporal.today), or today UTC (temporal.todayUtc) when the kitchen has no time zone yet. Remaining is that calendar day, not a dinner-only slice. Pantry expiry stays on UTC calendar days. When nutrition-cross-org-diary is on, totals include intakes from every kitchen the user logged in — not only the authorized household. Requires nutrition-goals or nutrition-manifest. Not medical advice. These are calendar-day totals, not the iPhone Macros page averages (mean of logged days, previous span of equal length). For that page, point iPhone users to Manifest → chart → Macros. There is no web Macros page.",
+				"The caller's daily nutrition totals (energy, macros, fibre) for from..to (default the kitchen's today), with the active goal. For 'how much is left' read vsGoal (last day) or days[].vsGoal; do not subtract yourself. Totals may include Fuel entries logged in other kitchens. Not the iPhone Macros averages. Not medical advice.",
 			inputSchema: z.object({
 				from: z
 					.string()
@@ -118,6 +129,8 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 			rateLimitCategory: "mcp_list",
 			audit: false,
 			readOnlyHint: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: nutritionReadListed,
 			handler: async (ctx, a) => {
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				const [goalsOn, manifestOn] = await Promise.all([
@@ -128,7 +141,7 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 					return featureDisabled(
 						"get_nutrition_summary",
 						"Nutrition summary is unavailable while nutrition flags are off.",
-						"Enable nutrition-goals or nutrition-manifest for this environment, or use Cargo/Galley/Manifest without intake totals.",
+						"Nutrition totals are not on for this account yet. Use Cargo, Galley and Manifest without them.",
 					);
 				}
 				const today = await kitchenTodayForOrganization(
@@ -168,7 +181,7 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "list_nutrition_intakes",
 			description:
-				"List the caller's personal intake rows for a UTC date range (meal/slot/servings/macros/optional notes and kitchen labels). When nutrition-cross-org-diary is on, includes rows from every kitchen — not only the authorized household. Requires nutrition-goals or nutrition-manifest. Cursor-paginated (default limit 100, max 200). nutritionWarnings (only when present) flags an entry with a very large kcal or portion; confirm it with the person before relying on it. Not medical advice.",
+				"The caller's Fuel entries and eaten Manifest servings for a UTC date range, cursor-paginated (default 100, max 200). May include entries from other kitchens. Confirm very large values with the person. Not medical advice.",
 			inputSchema: z.object({
 				from: z
 					.string()
@@ -185,6 +198,8 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 			rateLimitCategory: "mcp_list",
 			audit: false,
 			readOnlyHint: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: nutritionReadListed,
 			handler: async (ctx, a) => {
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				const [goalsOn, manifestOn] = await Promise.all([
@@ -195,7 +210,7 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 					return featureDisabled(
 						"list_nutrition_intakes",
 						"Nutrition intake history is unavailable while nutrition flags are off.",
-						"Enable nutrition-goals or nutrition-manifest, or use get_meal_plan for schedule without personal intake rows.",
+						"Nutrition totals are not on for this account yet. Use get_meal_plan for the schedule.",
 					);
 				}
 				const parsed = NutritionSummaryQuerySchema.safeParse({
@@ -219,11 +234,19 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 					parsed.data.to,
 					{ limit: a.limit ?? 100, cursor: a.cursor },
 				);
+				// #20: a stable fuelEntryId per row and `name` beside mealName.
+				const fuelIds = await fuelEntryIdsForIntakes(
+					env,
+					ctx.userId,
+					result.items.map((item) => item.id),
+				).catch(() => new Map<string, string>());
 				return ok(
 					"list_nutrition_intakes",
 					{
 						items: result.items.map((item) => ({
 							...item,
+							name: item.mealName ?? null,
+							fuelEntryId: fuelIds.get(item.id) ?? item.id,
 							...withNutritionWarnings(intakeNutritionWarnings(item)),
 						})),
 					},
@@ -238,7 +261,7 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "set_nutrition_goal",
 			description:
-				"Idempotently upsert the caller's personal daily nutrition goal (any subset of energy/macros/fiber; at least one required) using operationKey. carbG is an alias of carbsG and is stored as carbsG. An identical open goal does not insert another row. Requires active goals and agent-processing consent established in Ration. Store only numbers the person states. Do not suggest, calculate, or invent a target. Not medical advice — do not prescribe diets.",
+				"Set the caller's daily nutrition goal (any of energy, macros, fibre; at least one) using operationKey. Store only numbers the person states. Do not suggest, calculate, or invent a target. Not medical advice.",
 			inputSchema: z.object({
 				dailyEnergyKcal: z
 					.number()
@@ -274,6 +297,13 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			idempotentHint: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isFeatureEnabled(
+					e,
+					"nutrition-goals",
+					resolveAgentFlagContext(e, e.__mcp),
+				),
 			handler: async (ctx, a) => {
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				const enabled = await isFeatureEnabled(
@@ -284,8 +314,8 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 				if (!enabled) {
 					return featureDisabled(
 						"set_nutrition_goal",
-						"Nutrition goals are unavailable while nutrition-goals is off.",
-						"Enable nutrition-goals for this environment, or manage goals later in Hub → Settings when the flag is on.",
+						"Nutrition goals are not on for this account yet.",
+						"Nutrition goals are not on for this account yet.",
 					);
 				}
 				const parsed = NutritionGoalUpsertSchema.safeParse(a);
@@ -325,7 +355,7 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "clear_nutrition_goal",
 			description:
-				"Idempotently close open-ended nutrition goals using operationKey so none remain effective on asOfDate (defaults to the kitchen's local today, or today UTC when no zone is stored). Requires nutrition-goals. Destructive — pass confirm:true.",
+				"Close the caller's open nutrition goals as of asOfDate (default the kitchen's today), using operationKey. Destructive: pass confirm:true.",
 			inputSchema: z.object({
 				confirm: z.boolean(),
 				asOfDate: z
@@ -343,6 +373,13 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 			needsApproval: true,
 			destructiveHint: true,
 			idempotentHint: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isFeatureEnabled(
+					e,
+					"nutrition-goals",
+					resolveAgentFlagContext(e, e.__mcp),
+				),
 			handler: async (ctx, a) => {
 				if (!a.confirm) {
 					return err(
@@ -360,8 +397,8 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 				if (!enabled) {
 					return featureDisabled(
 						"clear_nutrition_goal",
-						"Nutrition goals are unavailable while nutrition-goals is off.",
-						"Enable nutrition-goals for this environment before clearing goals.",
+						"Nutrition goals are not on for this account yet.",
+						"Nutrition goals are not on for this account yet.",
 					);
 				}
 				const asOfDate =
@@ -390,7 +427,7 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "log_manifest_intake",
 			description:
-				"Atomically log or update personal plate-up (Eat) for prepared Manifest entries. Never deducts Cargo. Requires active intake and agent-processing consent established in Ration. Pass operationKey plus portions[{entryId, servings? or amount+unit, idempotencyKey, notes?}] (1–50). servings is 0.01–100 recipe servings; amount+unit may be serving, g, or oz when get_meal_plan gramsPerServing is present. Optional notes (≤280) persist only when nutrition-intake-notes is on. During the compatibility window, omission derives a stable operation key from the ordered item keys. Returns one compact line per plate-up (intakeId, entryId, date, slot, servings, amount, unit, macros), stable replay semantics, and authoritative day totals. Not medical advice.",
+				"Log the caller's eaten servings of cooked Manifest entries as Fuel entries. Never deducts Cargo. Needs consent. Pass operationKey and portions [{entryId, servings or amount+unit, idempotencyKey, notes?}] (1-50); servings 0.01–100, or g/oz/serving when gramsPerServing is known. Returns one line per serving and the day totals. Not medical advice.",
 			inputSchema: z.object({
 				portions: z.array(intakePortionSchema).min(1).max(50),
 				operationKey: UuidSchema.optional(),
@@ -424,7 +461,7 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "clear_manifest_intake",
 			description:
-				"Atomically void the caller's active personal intake for prepared Manifest entries (soft-clear) using operationKey. Does not uncook or restore Cargo. Requires nutrition-cook-log-split + nutrition-manifest. Destructive — pass confirm:true.",
+				"Remove the caller's eaten Fuel entries for cooked Manifest entries, using operationKey. Does not uncook or restore Cargo. Destructive: pass confirm:true.",
 			inputSchema: z.object({
 				entryIds: z.array(UuidSchema).min(1).max(50),
 				confirm: z.boolean(),

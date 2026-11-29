@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MCP_TOOL_GROUPS } from "../agent-readiness";
+import { COPILOT_DEFAULT_MCP_TOOL_NAMES } from "../agent-readiness";
 import {
 	COPILOT_TOOL_LABELS,
 	copilotToolDoneLabel,
@@ -36,10 +36,7 @@ describe("copilot tool labels", () => {
 	});
 
 	it("includes every Copilot tool", () => {
-		const expected = [
-			"search_docs",
-			...MCP_TOOL_GROUPS.flatMap((group) => [...group.tools]),
-		].sort();
+		const expected = ["search_docs", ...COPILOT_DEFAULT_MCP_TOOL_NAMES].sort();
 
 		expect(Object.keys(COPILOT_TOOL_LABELS).sort()).toEqual(expected);
 	});

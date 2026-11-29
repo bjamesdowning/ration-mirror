@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AnySchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
-import type { z } from "zod";
+import { z } from "zod";
 import { buildClaimRecoveryPaths } from "../agent/claim.constants";
 import { checkRateLimit } from "../rate-limiter.server";
 import { auditMcpWrite } from "./audit";
@@ -11,12 +11,14 @@ import {
 	mapErrorToEnvelope,
 	rateLimited,
 	type ToolEnvelope,
-	ToolEnvelopeSchema,
+	toolInputError,
 	toolReply,
 } from "./envelope";
 import { recordMcpToolMetric } from "./metrics";
 import { projectToolResult } from "./response-profile";
 import { McpScopeError, requireScope } from "./scopes";
+import { enableHandlerSideInputValidation, trackMcpTool } from "./tool-surface";
+import { mcpToolTitle } from "./tool-titles";
 
 export type McpToolsEnv = Cloudflare.Env & { __mcp: McpToolContext };
 
@@ -85,8 +87,17 @@ export type SharedToolDefinition = {
 	readOnlyHint?: boolean;
 	destructiveHint?: boolean;
 	idempotentHint?: boolean;
-	/** SDK output schema for structuredContent. Errors skip validation. */
+	/**
+	 * SDK output schema for structuredContent, only where the reply has a
+	 * documented shape. Tools without one list no outputSchema (#18).
+	 */
 	outputSchema?: z.ZodType;
+	/**
+	 * MCP only: whether `tools/list` shows this tool to the caller (for
+	 * example, the feature is off for them). Hidden tools stay callable and
+	 * answer `feature_disabled`. Copilot ignores this.
+	 */
+	mcpListedWhen?: (env: McpToolsEnv) => Promise<boolean>;
 	handler: (
 		ctx: McpToolContext,
 		args: Record<string, unknown>,
@@ -377,34 +388,77 @@ export function makeTool<TArgs extends Record<string, unknown>, TData>(
 	};
 }
 
+/**
+ * #17: every destructive MCP tool accepts `confirm`. Tools that already have
+ * one keep it (some require `confirm:true`); the rest get an optional
+ * boolean, where `false` changes nothing. MCP only; Copilot has its own
+ * confirmation turn.
+ */
+function withOptionalConfirm(definition: SharedToolDefinition): z.ZodObject {
+	const schema = definition.inputSchema;
+	if (!definition.destructiveHint || "confirm" in schema.shape) return schema;
+	return schema.extend({
+		confirm: z
+			.boolean()
+			.optional()
+			.describe("Optional. false changes nothing."),
+	});
+}
+
 /** Register one shared definition with the MCP transport adapter. */
 export function registerSharedMcpTool(
 	server: McpServer,
 	env: McpToolsEnv,
 	definition: SharedToolDefinition,
 ): void {
+	enableHandlerSideInputValidation(server);
+	const inputSchema = withOptionalConfirm(definition);
 	const handler = makeTool({
 		name: definition.name,
 		scopes: definition.scopes,
 		rateLimitCategory: definition.rateLimitCategory,
 		audit: definition.audit,
 		timeoutMs: definition.timeoutMs,
-		handler: definition.handler,
+		// #17: the SDK no longer rejects bad arguments with JSON-RPC -32602.
+		// They are checked here, after scope and rate limit, and come back as
+		// an `invalid_input` tool result that names the field.
+		handler: async (ctx, args) => {
+			const parsed = inputSchema.safeParse(args ?? {});
+			if (!parsed.success) {
+				return toolInputError(definition.name, parsed.error);
+			}
+			if (
+				inputSchema !== definition.inputSchema &&
+				(parsed.data as { confirm?: boolean }).confirm === false
+			) {
+				return err(
+					definition.name,
+					"invalid_input",
+					"confirm is false, so nothing was changed.",
+					{
+						details: { field: "confirm" },
+						recoveryHint: `Ask the person, then call ${definition.name} again with confirm:true or without confirm.`,
+						outcome: "no_effect",
+					},
+				);
+			}
+			return definition.handler(ctx, parsed.data as Record<string, unknown>);
+		},
 	});
 	const isRead =
 		definition.readOnlyHint ??
 		(definition.rateLimitCategory === "mcp_list" ||
 			definition.rateLimitCategory === "mcp_search" ||
 			definition.rateLimitCategory === "mcp_delegated_read");
-	server.registerTool(
+	const registered = server.registerTool(
 		definition.name,
 		{
+			title: mcpToolTitle(definition.name),
 			description: definition.description,
-			inputSchema: definition.inputSchema.shape,
+			inputSchema: inputSchema.shape,
 			// SDK 1.32 types this against its own Zod copy. The app schema is
 			// still a Zod object at runtime and is what gets registered.
-			outputSchema: (definition.outputSchema ??
-				ToolEnvelopeSchema) as unknown as AnySchema,
+			outputSchema: definition.outputSchema as unknown as AnySchema | undefined,
 			annotations: {
 				readOnlyHint: isRead,
 				destructiveHint: definition.destructiveHint ?? false,
@@ -415,5 +469,14 @@ export function registerSharedMcpTool(
 			},
 		},
 		async (args) => handler(env, args),
+	);
+	// Test doubles return nothing from registerTool.
+	if (!registered) return;
+	const listedWhen = definition.mcpListedWhen;
+	trackMcpTool(
+		server,
+		definition.name,
+		registered,
+		listedWhen ? () => listedWhen(env) : undefined,
 	);
 }

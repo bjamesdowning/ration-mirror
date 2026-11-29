@@ -20,6 +20,7 @@ import { registerTools } from "./tools";
 
 type ListedTool = {
 	name: string;
+	title?: string;
 	description?: string;
 	inputSchema?: unknown;
 	outputSchema?: unknown;
@@ -40,7 +41,7 @@ function canonicalJson(value: unknown): string {
 	return JSON.stringify(value ?? null);
 }
 
-/** Short SHA-256 of the tool names, descriptions and schemas, in name order. */
+/** Short SHA-256 of the tool names, titles, descriptions and schemas, in name order. */
 export async function fingerprintToolsList(
 	tools: readonly ListedTool[],
 ): Promise<string> {
@@ -48,6 +49,7 @@ export async function fingerprintToolsList(
 		.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 		.map((tool) => ({
 			name: tool.name,
+			title: tool.title ?? null,
 			description: tool.description ?? null,
 			inputSchema: tool.inputSchema ?? null,
 			outputSchema: tool.outputSchema ?? null,

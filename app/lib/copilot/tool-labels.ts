@@ -138,6 +138,16 @@ export const COPILOT_TOOL_LABELS: Record<string, CopilotToolLabelSet> = {
 		done: "Set nutrition match",
 		error: "Could not set nutrition match",
 	},
+	list_nutrition_matches: {
+		running: "Checking remembered USDA foods…",
+		done: "Checked remembered USDA foods",
+		error: "Could not read remembered USDA foods",
+	},
+	clear_nutrition_match: {
+		running: "Forgetting USDA food…",
+		done: "Forgot USDA food",
+		error: "Could not forget USDA food",
+	},
 	adjust_cargo_item: {
 		running: "Adjusting Cargo…",
 		done: "Adjusted Cargo",

@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { McpToolContext } from "./auth";
 import { registerResourcesAndPrompts } from "./resources";
 import type { McpToolsEnv } from "./tool-runtime";
+import { finalizeMcpToolSurface } from "./tool-surface";
 import { registerBillingTools } from "./tools/billing";
 import { registerDiaryNutritionTools } from "./tools/diary";
 import { registerKitchenEventTools } from "./tools/events";
@@ -41,4 +42,6 @@ export async function registerTools(
 	await registerSavedFoodTools(server, toolsEnv);
 	await registerFoodLogTools(server, toolsEnv);
 	await registerHealthExportTools(server, toolsEnv);
+	// Sorted, caller-filtered, compact tools/list (#18, #21).
+	await finalizeMcpToolSurface(server);
 }

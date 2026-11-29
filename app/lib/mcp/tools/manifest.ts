@@ -52,7 +52,7 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "propose_manifest_plan",
 			description:
-				"Purpose-built read: build a compact week schedule from expiring pantry items + match_meals (delta). Returns a summary proposal — no writes. Meals with no required ingredients are never proposed; skippedNoIngredients lists their names (up to 20, A-Z) and skippedNoIngredientsCount counts them all. Follow with commit_manifest_plan after user confirmation.",
+				"Read only: propose a week of Manifest entries from expiring Cargo and match_meals. Writes nothing. Meals with no required Ingredients are skipped (skippedNoIngredients). Then commit_manifest_plan after the person agrees.",
 			inputSchema: z.object({
 				daysAhead: z.number().int().min(1).max(14).optional().default(7),
 				daysExpiring: z.number().int().min(1).max(14).optional().default(10),
@@ -157,7 +157,7 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "commit_manifest_plan",
 			description:
-				"Purpose-built write: commit a confirmed meal schedule (max 50) and optionally sync supply. Prefer this for week fills. Requires approval — pass confirm:true.",
+				"Write a confirmed Manifest schedule (max 50 entries), optionally syncing Supply. Use for filling a week. Pass confirm:true.",
 			inputSchema: z.object({
 				entries: z.array(planEntryInput).min(1).max(50),
 				syncSupply: z.boolean().optional().default(false),
@@ -231,7 +231,7 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "add_meal_plan_entry",
 			description:
-				"Add a meal to the weekly meal plan for a specific date and slot. For 2+ entries prefer commit_manifest_plan.",
+				"Add one Meal to the Manifest on a date and slot. For 2+ entries use commit_manifest_plan.",
 			inputSchema: z.object({
 				mealId: UuidSchema,
 				date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YYYY-MM-DD"),
@@ -263,7 +263,7 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "update_meal_plan_entry",
 			description:
-				"Update an existing meal plan entry (date, slot, servings, notes). Cannot change consumed entries.",
+				"Change a Manifest entry's date, slot, servings or notes. Cooked entries cannot change.",
 			inputSchema: z.object({
 				entryId: UuidSchema,
 				date: z
@@ -364,7 +364,7 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "cook_manifest_entries",
 			description:
-				"Cook (prepare) Manifest entries: deduct Cargo once and mark Prepared. Never logs personal intake. Requires nutrition-cook-log-split. Soft-fails with requiresConfirmation when cargo is short — retry with confirmInsufficient:true after user confirms.",
+				"Cook Manifest entries: deduct Cargo once and mark them cooked. Logs no Fuel entry. When Cargo is short it returns requiresConfirmation; retry with confirmInsufficient:true after the person agrees.",
 			inputSchema: z.object({
 				entryIds: z.array(UuidSchema).min(1).max(50),
 				confirmInsufficient: z.boolean().optional(),
@@ -373,6 +373,13 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			needsApproval: (args) => args.confirmInsufficient === true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isFeatureEnabled(
+					e,
+					"nutrition-cook-log-split",
+					resolveAgentFlagContext(e, e.__mcp),
+				),
 			handler: async (ctx, a) => {
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				const splitOn = await isFeatureEnabled(
@@ -383,8 +390,8 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 				if (!splitOn) {
 					return featureDisabled(
 						"cook_manifest_entries",
-						"Manifest Cook is unavailable while nutrition-cook-log-split is off.",
-						"Enable nutrition-cook-log-split, or use consume_manifest_entries for legacy combined consume when split is off.",
+						"Manifest Cook is not on for this account yet.",
+						"Use consume_manifest_entries for this account.",
 					);
 				}
 				const plan = await ensureMealPlan(env.DB, ctx.organizationId);
@@ -434,7 +441,7 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "consume_manifest_entries",
 			description:
-				"Legacy: mark Manifest entries consumed and deduct Cargo. Does not write personal intake. logNutrition and portions are ignored. When nutrition-cook-log-split is on, this tool is refused — use cook_manifest_entries then log_manifest_intake. When split is off, Consume still does not log intake.",
+				"Legacy: mark Manifest entries consumed and deduct Cargo. Logs no Fuel entry. Use cook_manifest_entries and log_manifest_intake where they are listed.",
 			inputSchema: z.object({
 				entryIds: z.array(UuidSchema).min(1).max(50),
 				confirmInsufficient: z.boolean().optional(),
@@ -447,20 +454,20 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 					)
 					.max(50)
 					.optional()
-					.describe(
-						"Plate-up portions per entry when logging intake on the legacy path.",
-					),
-				logNutrition: z
-					.boolean()
-					.optional()
-					.describe(
-						"When nutrition-manifest is on and cook-log-split is off, defaults to false for agents. Set true to log intake.",
-					),
+					.describe("Ignored (legacy)."),
+				logNutrition: z.boolean().optional().describe("Ignored (legacy)."),
 			}),
 			scopes: ["mcp:manifest:write", "mcp:inventory:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			needsApproval: (args) => args.confirmInsufficient === true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: async (e) =>
+				!(await isFeatureEnabled(
+					e,
+					"nutrition-cook-log-split",
+					resolveAgentFlagContext(e, e.__mcp),
+				)),
 			handler: async (ctx, a) => {
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				const splitOn = await isFeatureEnabled(
@@ -472,7 +479,7 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 					return err(
 						"consume_manifest_entries",
 						"cook_eat_split_required",
-						"nutrition-cook-log-split is on: use cook_manifest_entries for Cook, then log_manifest_intake for Eat.",
+						"Use cook_manifest_entries for Cook, then log_manifest_intake for Eat.",
 						{
 							recoveryHint:
 								"Call cook_manifest_entries with the entryIds, then log_manifest_intake with portions[{entryId, servings or amount+unit, idempotencyKey}]. Nutrition consent must already be active in Ration.",
@@ -522,7 +529,7 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "remove_meal_plan_entry",
-			description: "Remove a meal from the weekly plan.",
+			description: "Remove one entry from the Manifest.",
 			inputSchema: z.object({ entryId: UuidSchema }),
 			scopes: ["mcp:manifest:write"],
 			rateLimitCategory: "mcp_write",

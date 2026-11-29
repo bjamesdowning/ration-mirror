@@ -202,7 +202,7 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "quote_food_log",
 			description:
-				"Quote the credit cost of a personal food log before it runs. Typed, recent, and custom-macro logs cost 0. This tool does not debit, does not insert intake, and does not call a model. Requires nutrition-fast-log. Not medical advice.",
+				"Quote the credit cost of a Fuel entry before logging. Typed, recent and custom entries cost 0. Writes nothing.",
 			inputSchema: z.object({}),
 			scopes: ["mcp:nutrition:read"],
 			rateLimitCategory: "mcp_list",
@@ -213,8 +213,8 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 				if (!(await isNutritionFastLogEnabled(env, flagContext))) {
 					return featureDisabled(
 						"quote_food_log",
-						"Personal food log is unavailable.",
-						"Enable nutrition-fast-log. iOS clients below 1.6.0 stay disabled.",
+						"Daily Fuel is unavailable.",
+						"Daily Fuel is not on for this account yet.",
 					);
 				}
 				const quote = await quoteFoodLog(env, diaryPrincipal(ctx), flagContext);
@@ -224,7 +224,7 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "log_diary_food",
 			description:
-				"Log one personal food the caller ate. Writes nutrition intake with a null plan entry and does not change Cargo, Galley, Manifest, or Supply. Requires approval even for one item, active intake consent, and agent-processing consent. Pass name and explicit energyKcal/proteinG/carbsG/fatG, or savedFoodId. Typed macros are stored as given and are not converted. A savedFoodId copies that person's stored name and nutrients onto the intake row and ignores any macros the caller substitutes. savedFoodId requires nutrition-saved-food as well as nutrition-fast-log. Optional amount+unit label a typed log. To scale per 100 g, omit the typed macros and pass per100gEnergyKcal/per100gProteinG/per100gCarbsG/per100gFatG plus amount and unit. Household units scale only from gram weights already stored for fdcId. An unknown unit returns amount_unit_unavailable and the units that food allows. Do not invent a gram weight, and do not turn a handful into grams. Also pass manifestDate, occurredAt, slotType, notes, idempotencyKey, and operationKey. Pass fuelDate (YYYY-MM-DD) to log on another Fuel day; it logs at local noon that day and counts against that day's free limit (conflict with details.code fuel_daily_limit when full). Set estimated: true when you estimated the numbers (for example from a photo); the log is labelled an AI estimate the person can change. Costs 0 credits. Does not save to the kitchen; the result includes kitchenOffer only. Not medical advice.",
+				"Add a Fuel entry to the caller's Daily Fuel (what they ate). Does not change Cargo, Galley, Manifest or Supply. Needs approval and the person's consent. Pass name with energyKcal, proteinG, carbsG and fatG as given, or savedFoodId. To scale, pass per100g values with amount and unit; a unit without stored grams returns amount_unit_unavailable, so never invent grams. fuelDate (YYYY-MM-DD) logs on another day at local noon; a full day returns conflict fuel_daily_limit. Set estimated: true for numbers you estimated. Returns fuelEntryId. No credits. Not medical advice.",
 			inputSchema: z.object(diaryWriteFields),
 			scopes: ["mcp:nutrition:write"],
 			rateLimitCategory: "mcp_write",
@@ -236,8 +236,8 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 				if (!(await isNutritionFastLogEnabled(env, flagContext))) {
 					return featureDisabled(
 						"log_diary_food",
-						"Personal food log is unavailable.",
-						"Enable nutrition-fast-log. Do not route a personal food through log_manifest_intake.",
+						"Daily Fuel is unavailable.",
+						"Daily Fuel is not on for this account yet. Do not log a personal food through log_manifest_intake.",
 					);
 				}
 				if (
@@ -247,7 +247,7 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 					return featureDisabled(
 						"log_diary_food",
 						"Saved foods are unavailable.",
-						"Enable nutrition-saved-food. The parent nutrition-fast-log must also be on. iOS below 1.6.0 stays disabled.",
+						"Saved foods are not on for this account yet.",
 					);
 				}
 				const parsed = DiaryFoodWriteSchema.safeParse(toDiaryWrite(args));
@@ -271,7 +271,7 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "update_diary_food",
 			description:
-				"Replace the caller's personal food log. Voids the previous row and writes a new one with a new intakeId (previousIntakeId is the one you passed); use the new id for later edits. Does not change Cargo or the plan. Requires approval. Same fields as log_diary_food plus intakeId. To move the entry to another day, pass fuelDate (YYYY-MM-DD) and omit occurredAt: it moves to local noon on that day, frees a slot on the old day, and counts against the new day's free limit (conflict with details.code fuel_daily_limit when full). Without fuelDate the entry stays on its stored day: pass its occurredAt (or another time that day), because an omitted occurredAt means now and a different day is refused with invalid_input (details.code fuel_date_immutable). Apple Health keeps the same sample and gets the new day on the next export. Costs 0 credits. Not medical advice.",
+				"Edit one of the caller's Fuel entries. Pass its fuelEntryId (or any intakeId it has had); the reply has the new intakeId, previousIntakeId, and the same fuelEntryId. Does not change Cargo or the Manifest. Needs approval. Same fields as log_diary_food. To move it to another day pass fuelDate and omit occurredAt; otherwise keep occurredAt on its day (a different day returns invalid_input fuel_date_immutable). Not medical advice.",
 			inputSchema: z.object({
 				intakeId: UuidSchema,
 				...diaryWriteFields,
@@ -286,8 +286,8 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 				if (!(await isNutritionFastLogEnabled(env, flagContext))) {
 					return featureDisabled(
 						"update_diary_food",
-						"Personal food log is unavailable.",
-						"Enable nutrition-fast-log.",
+						"Daily Fuel is unavailable.",
+						"Daily Fuel is not on for this account yet.",
 					);
 				}
 				if (
@@ -297,7 +297,7 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 					return featureDisabled(
 						"update_diary_food",
 						"Saved foods are unavailable.",
-						"Enable nutrition-saved-food. The parent nutrition-fast-log must also be on. iOS below 1.6.0 stays disabled.",
+						"Saved foods are not on for this account yet.",
 					);
 				}
 				const parsed = DiaryFoodWriteSchema.safeParse(toDiaryWrite(args));
@@ -317,12 +317,15 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 					flagContext,
 					args.intakeId,
 					await pinFuelDayClock(env, ctx.userId, flagContext, parsed.data),
+					// #20: accept a fuelEntryId or an older intakeId.
+					{ followEdits: true },
 				);
+				const { replacedIntakeId, ...reply } = result;
 				return ok(
 					"update_diary_food",
 					{
-						...result,
-						previousIntakeId: args.intakeId,
+						...reply,
+						previousIntakeId: replacedIntakeId ?? args.intakeId,
 						...(parsed.data.fuelDate ? { fuelDate: parsed.data.fuelDate } : {}),
 					},
 					{
@@ -335,7 +338,7 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "void_diary_food",
 			description:
-				"Void the caller's personal food log. Does not restore Cargo or uncook a plan entry. Destructive — pass confirm:true. Requires approval, intake consent, and agent-processing consent. Costs 0 credits.",
+				"Remove one of the caller's Fuel entries (fuelEntryId or intakeId). Does not restore Cargo. Destructive: pass confirm:true. Needs approval.",
 			inputSchema: DiaryVoidSchema.extend({ intakeId: UuidSchema }),
 			scopes: ["mcp:nutrition:write"],
 			rateLimitCategory: "mcp_write",
@@ -355,8 +358,8 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 				if (!(await isNutritionFastLogEnabled(env, flagContext))) {
 					return featureDisabled(
 						"void_diary_food",
-						"Personal food log is unavailable.",
-						"Enable nutrition-fast-log.",
+						"Daily Fuel is unavailable.",
+						"Daily Fuel is not on for this account yet.",
 					);
 				}
 				const result = await voidDiaryFood(
@@ -365,6 +368,7 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 					flagContext,
 					args.intakeId,
 					args,
+					{ followEdits: true },
 				);
 				return ok("void_diary_food", result, {
 					outcome: result.replayed ? "replayed" : "committed",
@@ -375,7 +379,7 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "save_diary_food_to_kitchen",
 			description:
-				"Copy one personal food log into the active kitchen as a Cargo item or a Galley meal. Does not run from log_diary_food. Does not change who owns the intake row. Destructive for the shared kitchen — pass confirm:true. Requires approval. Refuses without confirm and writes nothing. Capacity errors use the existing upgrade path. Costs 0 credits.",
+				"Copy one of the caller's Fuel entries into the kitchen as a Cargo item or a Galley Meal. The Fuel entry stays private. Pass confirm:true.",
 			inputSchema: DiaryKitchenSaveSchema.extend({ intakeId: UuidSchema }),
 			scopes: ["mcp:nutrition:write"],
 			rateLimitCategory: "mcp_write",
@@ -395,8 +399,8 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 				if (!(await isNutritionFastLogEnabled(env, flagContext))) {
 					return featureDisabled(
 						"save_diary_food_to_kitchen",
-						"Personal food log is unavailable.",
-						"Enable nutrition-fast-log.",
+						"Daily Fuel is unavailable.",
+						"Daily Fuel is not on for this account yet.",
 					);
 				}
 				const result = await saveDiaryFoodToKitchen(
@@ -415,7 +419,7 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "set_diary_layout",
 			description:
-				"Set how this person sees their own day list: timeline (default, ordered by time) or slots (breakfast, lunch, dinner, snack; a row with no slot stays in Other). Person setting only. Does not change another household member, Cargo, or the plan. Requires approval. Requires nutrition-fast-log. iOS below 1.6.0 stays disabled.",
+				"Set how the caller's Daily Fuel day is shown: timeline (by time) or slots (breakfast, lunch, dinner, snack). Affects only the caller.",
 			inputSchema: z.object({
 				layout: z.enum(["timeline", "slots"]),
 			}),
@@ -429,8 +433,8 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 				if (!(await isNutritionFastLogEnabled(env, flagContext))) {
 					return featureDisabled(
 						"set_diary_layout",
-						"Personal food log is unavailable.",
-						"Enable nutrition-fast-log. iOS clients below 1.6.0 stay disabled.",
+						"Daily Fuel is unavailable.",
+						"Daily Fuel is not on for this account yet.",
 					);
 				}
 				await patchUserSettings(env.DB, ctx.userId, {

@@ -7,7 +7,7 @@ import {
 	readMcpCargoNutrition,
 } from "../cargo-nutrition-input";
 
-const milk = { energyKcal: 60, proteinG: 3.2, fatG: 3.3, carbG: 4.7 };
+const milk = { energyKcal: 60, proteinG: 3.2, fatG: 3.3, carbsG: 4.7 };
 
 describe("parseMcpCargoNutrition", () => {
 	it("accepts the four required macros and defaults micros to null", () => {
@@ -15,7 +15,10 @@ describe("parseMcpCargoNutrition", () => {
 		expect(parsed).toEqual({
 			kind: "set",
 			per100g: {
-				...milk,
+				energyKcal: 60,
+				proteinG: 3.2,
+				fatG: 3.3,
+				carbG: 4.7,
 				fiberG: null,
 				sugarG: null,
 				satFatG: null,
@@ -43,12 +46,23 @@ describe("parseMcpCargoNutrition", () => {
 			carbG: 66.3,
 		});
 		expect(parsed.aliasesUsed).toEqual(["calories", "protein", "fat", "carbs"]);
-		const carbsG = parseMcpCargoNutrition({
-			...milk,
-			carbG: undefined,
-			carbsG: 5,
-		});
+		const carbsG = parseMcpCargoNutrition({ ...milk, carbsG: 5 });
 		expect(carbsG.kind === "set" && carbsG.per100g.carbG).toBe(5);
+		expect(carbsG.kind === "set" && carbsG.aliasesUsed).toEqual([]);
+	});
+
+	it("publishes carbsG and still accepts carbG as an alias (Chef 1.12.0 item 9)", () => {
+		const legacy = parseMcpCargoNutrition({
+			energyKcal: 60,
+			proteinG: 3.2,
+			fatG: 3.3,
+			carbG: 4.7,
+		});
+		expect(legacy.kind === "set" && legacy.per100g.carbG).toBe(4.7);
+		expect(legacy.kind === "set" && legacy.aliasesUsed).toEqual(["carbG"]);
+		expect(
+			parseMcpCargoNutrition({ energyKcal: 60, proteinG: 3.2, fatG: 3.3 }),
+		).toMatchObject({ kind: "invalid", field: "nutrition.carbsG" });
 	});
 
 	it("rejects perServing and names the field", () => {
@@ -153,7 +167,7 @@ describe("parseMcpMealNutritionOverride", () => {
 		).toMatchObject({ kind: "invalid", field: "nutritionOverride.fatG" });
 		expect(
 			parseMcpMealNutritionOverride({ energyKcal: 540, proteinG: 32, fatG: 1 }),
-		).toMatchObject({ kind: "invalid", field: "nutritionOverride.carbG" });
+		).toMatchObject({ kind: "invalid", field: "nutritionOverride.carbsG" });
 		expect(
 			parseMcpMealNutritionOverride({
 				energyKcal: 1,

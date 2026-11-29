@@ -36,6 +36,7 @@ import {
 	readMcpMealNutritionOverride,
 } from "../cargo-nutrition-input";
 import { err, ok } from "../envelope";
+import { agentMealNutrition } from "../nutrition-warnings";
 import {
 	defineSharedTool,
 	type McpToolsEnv,
@@ -47,7 +48,7 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "create_meal",
 			description:
-				"Create a structured recipe in the Galley (credit-free). Use this whenever the user asks to add, invent, or generate a meal from pantry context — pass a complete structured recipe (ingredients, directions, servings). Do not use for a URL; Copilot users must use Galley Import; MCP clients extract caption/page text with the client LLM, then pass a structured meal.",
+				"Create a Meal in the Galley from a complete structured Meal (Ingredients, directions, servings). No credits. For a link, read the page or caption yourself and pass the structured Meal; Copilot users should use Galley Import.",
 			inputSchema: z.object({
 				meal: McpCreateMealWireSchema,
 			}),
@@ -77,7 +78,9 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 						ingredientCount: created?.ingredients.length ?? 0,
 						tags: created?.tags ?? [],
 						directions: parseDirections(created?.directions ?? undefined),
-						...(created?.nutrition ? { nutrition: created.nutrition } : {}),
+						...(created?.nutrition
+							? { nutrition: agentMealNutrition(created.nutrition) }
+							: {}),
 					},
 					nameFields.warning ? { warnings: [nameFields.warning] } : undefined,
 				);
@@ -86,7 +89,7 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "update_meal",
 			description:
-				"Update a Meal in the Galley. Round-trip: list_meals → modify → pass the complete meal object including id. The reply echoes each Ingredient's isOptional so you can confirm optional lines were kept. Nutrition is computed from Ingredients; to set it by hand (e.g. the recipe states it), pass nutritionOverride per serving (top level, or inside meal; not both), or null to go back to computed totals. The reply always has the nutrition block: source is user_override while an override is set; after null it is the recomputed totals (null only while they are still being computed).",
+				"Update a Galley Meal: pass the complete meal object with id (from get_meal). nutritionOverride sets per-serving values yourself; null returns to totals computed from Ingredients. The reply has nutrition.source: meal_override, computed, or null while computing.",
 			inputSchema: z.object({
 				meal: McpUpdateMealWireSchema.extend({
 					nutritionOverride: McpMealNutritionOverrideField.optional().describe(
@@ -126,7 +129,7 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 					return err("update_meal", "invalid_input", override.message, {
 						details: { field },
 						recoveryHint:
-							"Send nutritionOverride as { energyKcal, proteinG, fatG, carbG } per serving, null to clear, or omit it.",
+							"Send nutritionOverride as { energyKcal, proteinG, fatG, carbsG } per serving, null to clear, or omit it.",
 					});
 				}
 				const submittedName = a.meal.name;
@@ -174,7 +177,7 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 					...(nameFields.warning ? [nameFields.warning] : []),
 					...(override?.kind === "set" && override.aliasesUsed.length > 0
 						? [
-								`Nutrition aliases mapped to canonical fields: ${override.aliasesUsed.join(", ")}. Prefer energyKcal, proteinG, fatG, carbG.`,
+								`Nutrition aliases mapped to canonical fields: ${override.aliasesUsed.join(", ")}. Prefer energyKcal, proteinG, fatG, carbsG.`,
 							]
 						: []),
 				];
@@ -198,7 +201,7 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 						})),
 						tags: updated.tags,
 						...(nutrition || override?.kind === "clear"
-							? { nutrition: nutrition ?? null }
+							? { nutrition: nutrition ? agentMealNutrition(nutrition) : null }
 							: {}),
 					},
 					warnings.length > 0 ? { warnings } : undefined,
@@ -208,7 +211,7 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "delete_meal",
 			description:
-				"Delete a recipe from the Galley. Destructive — pass confirm:true. Cascades to ingredients, tags, and linked meal plan entries (FK onDelete cascade).",
+				"Delete a Meal from the Galley, with its Ingredients, tags and Manifest entries. Destructive: pass confirm:true.",
 			inputSchema: z.object({
 				mealId: UuidSchema,
 				confirm: z.boolean(),
@@ -240,7 +243,7 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "set_active_meals",
 			description:
-				"Purpose-built: set the Galley active meal selection to exactly these mealIds (clears others). Optionally sync supply afterward.",
+				"Set the Galley's selected Meals to exactly mealIds (clears the rest), optionally syncing Supply.",
 			inputSchema: z.object({
 				mealIds: z.array(UuidSchema).max(50),
 				syncSupply: z.boolean().optional().default(false),
@@ -301,7 +304,7 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "clear_active_meals",
 			description:
-				"Clear all active meal selections in the Galley. Destructive — pass confirm:true.",
+				"Clear every selected Meal in the Galley. Destructive: pass confirm:true.",
 			inputSchema: z.object({ confirm: z.boolean() }),
 			scopes: ["mcp:galley:write"],
 			rateLimitCategory: "mcp_write",
@@ -323,7 +326,7 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "consume_meal",
 			description:
-				"Cook a Galley meal and deduct ingredients from the pantry. When nutrition-cook-log-split is on, also places a Prepared entry on today's Manifest. Never logs personal intake — when offerPersonalLog is true, follow up with log_manifest_intake after user consent. Use after the user reports cooking a meal.",
+				"Cook a Galley Meal and deduct its Ingredients from Cargo; may also add a cooked entry to today's Manifest. Logs no Fuel entry: when offerPersonalLog is true, ask first, then use log_manifest_intake.",
 			inputSchema: z.object({
 				mealId: UuidSchema,
 				servings: z.number().int().positive().optional(),

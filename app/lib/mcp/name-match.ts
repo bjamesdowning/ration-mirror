@@ -306,6 +306,7 @@ function byName<T extends { name: string }>(rows: readonly T[]): T[] {
 
 export type IngredientSearchReason =
 	| "exact_name"
+	| "contained_name"
 	| "semantic_match"
 	| "name_disagrees"
 	| "below_cook_threshold";
@@ -317,8 +318,9 @@ export type RankedIngredientHit<T> = T & {
 };
 
 /**
- * Order search_ingredients results (#33): an exact pantry name first, then
- * semantic hits by score (highest first). cookMatch needs both the cook
+ * Order search_ingredients results (#33): an exact Cargo name first, then
+ * `contained` rows that agree by name (no vector needed), then semantic hits
+ * by score (highest first). cookMatch needs both the cook
  * threshold and name agreement (`stockNamesAgree`), so "rice" never reports
  * "Rice vinegar" as a cook match. Each hit carries the reason.
  */
@@ -330,8 +332,10 @@ export function rankIngredientSearchHits<
 	hits: ReadonlyArray<{ row: T; score: number }>,
 	topK: number,
 	cookThreshold: number = STOCK_NAME_MATCH_THRESHOLD,
+	contained: ReadonlyArray<T> = [],
 ): Array<RankedIngredientHit<T>> {
 	const out: Array<RankedIngredientHit<T>> = [];
+	const taken = new Set<string>();
 	if (exact) {
 		out.push({
 			...exact,
@@ -339,10 +343,26 @@ export function rankIngredientSearchHits<
 			cookMatch: true,
 			reason: "exact_name",
 		});
+		taken.add(exact.id);
+	}
+	// Chef 1.12.0 item 2: rows whose name holds every query word and agrees
+	// ("milk" → "Whole milk") rank next without needing a vector, so a missing
+	// or stale embedding cannot hide them.
+	const scoreById = new Map(hits.map((hit) => [hit.row.id, hit.score]));
+	for (const row of byName(contained)) {
+		if (taken.has(row.id) || !stockNamesAgree(query, row.name)) continue;
+		const score = scoreById.get(row.id);
+		out.push({
+			...row,
+			matchScore: score != null && Number.isFinite(score) ? score : 0,
+			cookMatch: true,
+			reason: "contained_name",
+		});
+		taken.add(row.id);
 	}
 	const ranked = sortByScoreDesc(
 		hits
-			.filter((hit) => hit.row.id !== exact?.id && Number.isFinite(hit.score))
+			.filter((hit) => !taken.has(hit.row.id) && Number.isFinite(hit.score))
 			.map((hit) => ({ ...hit })),
 	);
 	for (const hit of ranked) {

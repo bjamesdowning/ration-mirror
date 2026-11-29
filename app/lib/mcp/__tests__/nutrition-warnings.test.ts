@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+	agentMealNutrition,
 	cargoNutritionWarnings,
 	intakeNutritionWarnings,
 	isNegligibleCalorieIngredient,
 	mealNutritionWarnings,
+	withDockNutritionHints,
 	withNutritionWarnings,
 } from "../nutrition-warnings";
+import { compactMealNutrition } from "../response-profile";
 
 const codes = (list: Array<{ code: string }>) => list.map((row) => row.code);
 
@@ -129,6 +132,21 @@ describe("mealNutritionWarnings (#16)", () => {
 });
 
 describe("cargoNutritionWarnings (#16)", () => {
+	it("does not flag typed per-100 g values the server scaled to the stock (Chef 1.12.0 item 8)", () => {
+		expect(
+			cargoNutritionWarnings({
+				name: "Peanut butter",
+				quantity: 1,
+				unit: "kg",
+				nutrition: {
+					source: "user_override",
+					per100g: { energyKcal: 588 },
+					perServing: { energyKcal: 5880 },
+				},
+			}),
+		).toEqual([]);
+	});
+
 	it("flags a per-serving equal to the whole stock", () => {
 		const warnings = cargoNutritionWarnings({
 			name: "Peanut butter",
@@ -397,5 +415,83 @@ describe("cargo per-100 g plausibility (#16 follow-up)", () => {
 				item({ energyKcal: 250, proteinG: 0, fatG: 0, carbG: 0 }),
 			),
 		).toEqual([]);
+	});
+});
+
+describe("withDockNutritionHints (Chef 1.12.0 item 10)", () => {
+	it("adds nutritionWarnings to new lines that got no nutrition", () => {
+		const out = withDockNutritionHints({
+			docked: 2,
+			items: [
+				{
+					name: "QA120 rice",
+					status: "created",
+					matchedBy: null,
+					nutritionOutcome: { status: "no_nutrition", description: null },
+				},
+				{ name: "Milk", status: "merged", matchedBy: "exact_name" },
+			],
+		});
+		expect(out.items[0]).toMatchObject({
+			nutritionWarnings: [expect.objectContaining({ code: "no_nutrition" })],
+		});
+		expect(out.items[1]).not.toHaveProperty("nutritionWarnings");
+	});
+
+	it("leaves matched lines alone", () => {
+		const items = [
+			{
+				status: "created",
+				nutritionOutcome: {
+					status: "matched" as const,
+					matchQuality: "high",
+					description: "Rice",
+				},
+			},
+		];
+		expect(withDockNutritionHints({ items }).items[0]).not.toHaveProperty(
+			"nutritionWarnings",
+		);
+	});
+});
+
+describe("agentMealNutrition (Chef 1.12.0 item 6)", () => {
+	const computed = {
+		perServing: { energyKcal: 300 },
+		coverage: 1,
+		computedAt: "2026-11-29T15:00:00.000Z",
+		attributions: [
+			{ ingredientName: "Whole milk", source: "user_override", fdcId: null },
+			{ ingredientName: "Oats", source: "usda", fdcId: 173904 },
+		],
+	};
+
+	it("labels computed totals and Cargo-typed values apart from a Meal override", () => {
+		expect(agentMealNutrition(computed)).toMatchObject({
+			source: "computed",
+			attributions: [
+				{ ingredientName: "Whole milk", source: "cargo_user_values" },
+				{ ingredientName: "Oats", source: "usda" },
+			],
+		});
+	});
+
+	it("labels a hand-set Meal override meal_override", () => {
+		expect(
+			agentMealNutrition({
+				perServing: { energyKcal: 500 },
+				coverage: 1,
+				attributions: [],
+				computedAt: "2026-11-29T15:00:00.000Z",
+				source: "user_override",
+			}),
+		).toMatchObject({ source: "meal_override" });
+	});
+
+	it("is used by the compact Galley rows too", () => {
+		expect(compactMealNutrition(computed)?.source).toBe("computed");
+		expect(
+			compactMealNutrition({ ...computed, source: "user_override" })?.source,
+		).toBe("meal_override");
 	});
 });

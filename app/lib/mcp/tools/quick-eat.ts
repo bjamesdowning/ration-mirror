@@ -247,11 +247,22 @@ function disambiguationOk(
 	});
 }
 
+/** Same gate as the handler: Fuel actions, or Quick Eat with Cook/Eat split. */
+async function quickEatListed(env: McpToolsEnv): Promise<boolean> {
+	const flagContext = resolveAgentFlagContext(env, env.__mcp);
+	if (await isPlanFuelActionsEnabled(env, flagContext)) return true;
+	const [quickEatOn, splitOn] = await Promise.all([
+		isFeatureEnabled(env, "cargo-quick-eat", flagContext),
+		isFeatureEnabled(env, "nutrition-cook-log-split", flagContext),
+	]);
+	return quickEatOn && splitOn;
+}
+
 export function createQuickEatToolDefs(env: McpToolsEnv) {
 	return [
 		defineSharedTool({
 			name: "quick_eat_cargo",
-			description: `Log that the caller personally ate a pantry item. Resolves by cargoId, or by name against the pantry before any semantic search (so a line added a moment ago is found): an exact name (case, accents and extra spaces ignored), the same words in singular or plural, or a single pantry line with the same food name. A semantic match is used only at or above the cook threshold (${STOCK_NAME_MATCH_THRESHOLD}), only when its name agrees with the one given, and only when no other agreeing match scores within ${STOCK_NAME_SCORE_GAP}; anything else returns candidates (highest score first) with a reason and does not eat or create a line. If no pantry line matches, creates one for the eaten amount then deducts it (net 0, line kept as a restock reminder). When plan-fuel-actions is on, deducts that quantity once and logs Fuel on date (local noon that day; default today in the person's Fuel zone) with notes; logIntake:false deducts Cargo only and logs no Fuel. fuelLogged says which. A replay with the same operationKey and arguments returns the first result and does not deduct again. It does not create a provision or a Manifest snack. When that flag is off, Quick Eat places a Manifest snack and optionally logs private intake. Use for 'I ate / just ate / had a snack of X'. Do not use adjust_cargo_item for personal eating. stockWasShort applies to Quick Eat when they ate more than stock. Flag off requires cargo-quick-eat + nutrition-cook-log-split. Not medical advice.`,
+			description: `Record that the caller ate a Cargo item ('I just ate X'). Finds it by cargoId or name (exact, singular/plural, same food; a semantic match only at or above ${STOCK_NAME_MATCH_THRESHOLD} with agreeing names and no rival within ${STOCK_NAME_SCORE_GAP}), else returns candidates and changes nothing. A missing line is created then deducted (net 0, kept as a restock reminder). Deducts once and logs a Fuel entry on date; logIntake:false deducts only. Where Fuel actions are off, it adds a Manifest snack instead. fuelLogged says which. Same operationKey and arguments replays the first result. Not medical advice.`,
 			inputSchema: z.object({
 				cargoId: UuidSchema.optional(),
 				name: z
@@ -271,16 +282,14 @@ export function createQuickEatToolDefs(env: McpToolsEnv) {
 					.regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YYYY-MM-DD")
 					.optional()
 					.describe(
-						"Calendar date. With plan-fuel-actions on, the Fuel day (defaults to today in the person's Fuel zone). Otherwise the Manifest day (defaults to the kitchen's local today, or today UTC when no zone is stored).",
+						"Calendar day for the Fuel entry (default today in the person's Fuel zone), or for the Manifest snack where Fuel actions are off.",
 					),
 				operationKey: UuidSchema,
 				logIntake: z
 					.boolean()
 					.optional()
 					.default(true)
-					.describe(
-						"false deducts Cargo without a Fuel (or intake) entry. Default true.",
-					),
+					.describe("false deducts Cargo without a Fuel entry. Default true."),
 				notes: IntakeNotesSchema,
 			}),
 			scopes: [
@@ -291,6 +300,8 @@ export function createQuickEatToolDefs(env: McpToolsEnv) {
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			idempotentHint: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: quickEatListed,
 			handler: async (ctx, a): Promise<ToolEnvelope<QuickEatCargoData>> => {
 				if (!a.cargoId && !a.name) {
 					return err(
@@ -332,7 +343,7 @@ export function createQuickEatToolDefs(env: McpToolsEnv) {
 					if (!quickEatOn || !splitOn) {
 						return featureDisabled(
 							"quick_eat_cargo",
-							"Quick Eat is unavailable while cargo-quick-eat or nutrition-cook-log-split is off.",
+							"Quick Eat is not on for this account yet.",
 							"Enable those flags, or use adjust_cargo_item for pantry-only used/wasted without personal intake.",
 						);
 					}

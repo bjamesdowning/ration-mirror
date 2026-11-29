@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { MCP_TOOL_GROUPS } from "~/lib/agent-readiness";
+import { COPILOT_DEFAULT_MCP_TOOL_NAMES } from "~/lib/agent-readiness";
 import type { McpToolsEnv } from "~/lib/mcp/tool-runtime";
 import { createMockEnv } from "~/test/helpers/mock-env";
 import {
@@ -74,7 +74,7 @@ describe("createCopilotToolDefs", () => {
 		const names = createCopilotToolDefs(makeEnv()).map(
 			(definition) => definition.name,
 		);
-		const mcpNames = MCP_TOOL_GROUPS.flatMap((group) => [...group.tools]);
+		const mcpNames = [...COPILOT_DEFAULT_MCP_TOOL_NAMES];
 		expect(names.sort()).toEqual([...mcpNames, "search_docs"].sort());
 		expect(new Set(names).size).toBe(names.length);
 		expect(names).not.toContain("start_plan_week");

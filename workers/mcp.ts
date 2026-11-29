@@ -9,6 +9,10 @@ import {
 } from "../app/lib/agent-readiness";
 import type { McpToolContext } from "../app/lib/mcp/auth";
 import { authenticateMcp, MCP_AUTH_ERRORS } from "../app/lib/mcp/auth";
+import {
+	MCP_SERVER_DISPLAY,
+	MCP_SERVER_INSTRUCTIONS,
+} from "../app/lib/mcp/guide";
 import { registerTools } from "../app/lib/mcp/tools";
 import { anonymousToolsListFingerprint } from "../app/lib/mcp/tools-fingerprint";
 import {
@@ -50,14 +54,24 @@ const PROTECTED_RESOURCE_PATHS = new Set([
  * `agents/mcp`, one in this project). If a future SDK upgrade removes any of
  * these symbols we want to fail loudly at boot, not at first tool call.
  */
-function assertCompatibleMcpServer(
-	server: unknown,
-): asserts server is { tool: unknown; resource: unknown; prompt: unknown } {
+function assertCompatibleMcpServer(server: unknown): asserts server is {
+	tool: unknown;
+	resource: unknown;
+	prompt: unknown;
+	validateToolInput: unknown;
+} {
 	const s = server as Record<string, unknown> | null;
 	if (!s || typeof s !== "object") {
 		throw new Error("MCP SDK guard: server is not an object");
 	}
-	for (const sym of ["tool", "resource", "prompt"] as const) {
+	// tool-surface.ts relies on these SDK internals (handler-side argument
+	// checks, #17) and on the low-level server (sorted tools/list, #18/#21).
+	for (const sym of [
+		"tool",
+		"resource",
+		"prompt",
+		"validateToolInput",
+	] as const) {
 		if (typeof s[sym] !== "function") {
 			throw new Error(
 				`MCP SDK guard: server.${sym} is missing — SDK upgrade likely broke compatibility`,
@@ -67,10 +81,10 @@ function assertCompatibleMcpServer(
 }
 
 async function createServer(env: Cloudflare.Env & { __mcp: McpToolContext }) {
-	const server = new McpServer({
-		name: "Ration MCP",
-		version: MCP_SERVER_VERSION,
-	});
+	const server = new McpServer(
+		{ name: "Ration MCP", version: MCP_SERVER_VERSION, ...MCP_SERVER_DISPLAY },
+		{ instructions: MCP_SERVER_INSTRUCTIONS },
+	);
 
 	assertCompatibleMcpServer(server);
 	await registerTools(server, env);

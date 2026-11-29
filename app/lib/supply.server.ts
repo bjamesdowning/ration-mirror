@@ -153,6 +153,11 @@ export interface SupplyItemInput {
 	note?: string | null;
 	category?: string | null;
 	sortOrder?: number;
+	/**
+	 * Cargo line this Supply Item restocks (Chef 1.12.0 item 1). The caller
+	 * must check it belongs to the same kitchen; docking merges into it.
+	 */
+	sourceCargoId?: string | null;
 }
 
 export interface SupplyListInput {
@@ -1017,6 +1022,7 @@ export async function addSupplyItem(
 						: [],
 			sourceOrigins:
 				data.sourceMealId || data.sourceMealIds?.length ? [] : ["manual"],
+			...(data.sourceCargoId ? { sourceCargoId: data.sourceCargoId } : {}),
 			note: data.note ?? null,
 			category: data.category ?? null,
 			sortOrder: data.sortOrder ?? 0,
@@ -2659,13 +2665,17 @@ export async function reconcileSupplyAfterDock(
 }
 
 /**
- * Docks all purchased items from the list into cargo and removes them from the list.
+ * Docks purchased items from the list into cargo and removes them from the list.
+ * `dock.itemIds` (Chef 1.12.0 item 12) limits the dock to those bought Supply
+ * Items; ids that are not bought items on this list are returned in
+ * `skippedItemIds` and left alone.
  */
 export async function completeSupplyList(
 	env: Env,
 	organizationId: string,
 	listId: string,
 	options: SupplyListOperationOptions = {},
+	dock: { itemIds?: readonly string[] } = {},
 ) {
 	const d1 = drizzle(env.DB);
 	const list = await loadSupplyListRow(env.DB, organizationId, listId);
@@ -2676,18 +2686,26 @@ export async function completeSupplyList(
 	}
 
 	// 1. Get purchased items
-	const purchasedItems = await d1
+	const allPurchased = await d1
 		.select()
 		.from(supplyItem)
 		.where(
 			and(eq(supplyItem.listId, listId), eq(supplyItem.isPurchased, true)),
 		);
+	const wanted = dock.itemIds ? new Set(dock.itemIds) : null;
+	const purchasedItems = wanted
+		? allPurchased.filter((item) => wanted.has(item.id))
+		: allPurchased;
+	const skippedItemIds = wanted
+		? [...wanted].filter((id) => !purchasedItems.some((item) => item.id === id))
+		: [];
 
 	if (purchasedItems.length === 0) {
 		return {
 			docked: 0,
 			created: 0,
 			message: "No purchased items to dock",
+			...(wanted ? { skippedItemIds } : {}),
 		};
 	}
 
@@ -2728,6 +2746,7 @@ export async function completeSupplyList(
 		cargoSelectionsCleared: reconcileResult.cargoSelectionsCleared,
 		cargoSelectionsReduced: reconcileResult.cargoSelectionsReduced,
 		message: undefined,
+		...(wanted ? { skippedItemIds } : {}),
 	};
 }
 

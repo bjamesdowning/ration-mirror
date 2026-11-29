@@ -33,19 +33,22 @@ export function createSavedFoodToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "list_saved_foods",
 			description:
-				"List the signed-in person's saved foods. Another household member's foods are not included. Read only. Requires nutrition-saved-food and its parent nutrition-fast-log. iOS below 1.6.0 stays disabled.",
+				"The caller's saved foods. Other household members' foods are not included.",
 			inputSchema: z.object({}),
 			scopes: ["mcp:nutrition:read"],
 			rateLimitCategory: "mcp_list",
 			audit: false,
 			readOnlyHint: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isNutritionSavedFoodEnabled(e, resolveAgentFlagContext(e, e.__mcp)),
 			handler: async (ctx) => {
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				if (!(await isNutritionSavedFoodEnabled(env, flagContext))) {
 					return featureDisabled(
 						"list_saved_foods",
 						"Saved foods are unavailable.",
-						"Enable nutrition-saved-food. The parent nutrition-fast-log must also be on.",
+						"Saved foods are not on for this account yet.",
 					);
 				}
 				const savedFoods = await listSavedFoods(env.DB, ctx.userId);
@@ -55,7 +58,7 @@ export function createSavedFoodToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "save_food",
 			description:
-				"Save a starred recent or a custom food for this person only. Stores name, nutrients, and the default amount and unit. Does not write intake, Cargo, or another member's list. The same name updates this person's saved numbers and does not change past intake. Requires approval. Requires nutrition-saved-food and nutrition-fast-log. iOS below 1.6.0 stays disabled. Not medical advice.",
+				"Save a food (name, nutrients, default amount and unit) for the caller only. The same name updates it; past Fuel entries do not change.",
 			inputSchema: z.object({
 				name: z.string().trim().min(1).max(120),
 				amount: z.number().finite().positive(),
@@ -71,13 +74,16 @@ export function createSavedFoodToolDefs(env: McpToolsEnv) {
 			audit: true,
 			needsApproval: true,
 			idempotentHint: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isNutritionSavedFoodEnabled(e, resolveAgentFlagContext(e, e.__mcp)),
 			handler: async (ctx, args) => {
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				if (!(await isNutritionSavedFoodEnabled(env, flagContext))) {
 					return featureDisabled(
 						"save_food",
 						"Saved foods are unavailable.",
-						"Enable nutrition-saved-food. The parent nutrition-fast-log must also be on.",
+						"Saved foods are not on for this account yet.",
 					);
 				}
 				const macros = DiaryMacrosSchema.parse({
@@ -99,7 +105,7 @@ export function createSavedFoodToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "delete_saved_food",
 			description:
-				"Delete one of the caller's saved foods. Does not void past intake. Those rows keep the copied name and nutrients, and the saved-food link is cleared. Pass confirm:true. Requires approval. Refuses without confirm and writes nothing. Requires nutrition-saved-food and nutrition-fast-log. iOS below 1.6.0 stays disabled.",
+				"Delete one of the caller's saved foods. Past Fuel entries keep their copied name and numbers. Pass confirm:true.",
 			inputSchema: z.object({
 				savedFoodId: UuidSchema,
 				confirm: z.boolean(),
@@ -109,6 +115,9 @@ export function createSavedFoodToolDefs(env: McpToolsEnv) {
 			audit: true,
 			needsApproval: true,
 			idempotentHint: true,
+			// #18: list only for callers who can use it.
+			mcpListedWhen: (e) =>
+				isNutritionSavedFoodEnabled(e, resolveAgentFlagContext(e, e.__mcp)),
 			handler: async (ctx, args) => {
 				if (args.confirm !== true) {
 					return err(
@@ -122,7 +131,7 @@ export function createSavedFoodToolDefs(env: McpToolsEnv) {
 					return featureDisabled(
 						"delete_saved_food",
 						"Saved foods are unavailable.",
-						"Enable nutrition-saved-food. The parent nutrition-fast-log must also be on.",
+						"Saved foods are not on for this account yet.",
 					);
 				}
 				const result = await deleteSavedFood(

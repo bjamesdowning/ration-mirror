@@ -74,6 +74,13 @@ const warningCodes = (row: Row | undefined) =>
 		(warning) => warning.code,
 	);
 
+/** All three per-100 g codes, in the order cargoNutritionWarnings adds them. */
+const PER100G_CODES = [
+	"per100g_energy_too_high",
+	"per100g_macros_over_100g",
+	"per100g_energy_macro_mismatch",
+];
+
 type SummaryDay = { date: string; energyKcal: number };
 const summaryDay = (data: unknown, date: string) =>
 	(record(data).days as SummaryDay[]).find((day) => day.date === date);
@@ -124,13 +131,17 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "list_inventory",
 		tool: "list_inventory",
 		args: () => ({}),
-		maxBytes: 8_500,
+		// 8973 B on 1.11.48: the seeded Honey row adds a full snapshot and
+		// three per-100 g warnings (about 1.9 KB).
+		maxBytes: 10_000,
 		check: (data, ctx) => {
-			expect(rows(data)).toHaveLength(6);
+			expect(rows(data)).toHaveLength(9);
 			const milk = rows(data).find((row) => row.id === ctx.ids.cargoMilkId);
 			expect(typeof milk?.expiresAt).toBe("string");
 			expect(milk?.nutrition).toBeTruthy();
 			expect(milk?.tags).toEqual(["dairy"]);
+			const honey = rows(data).find((row) => row.id === ctx.ids.cargoHoneyId);
+			expect(warningCodes(record(honey))).toEqual(PER100G_CODES);
 			const carrots = rows(data).find(
 				(row) => row.id === ctx.ids.cargoCarrotsId,
 			);
@@ -161,7 +172,7 @@ export const TOOL_CASES: ToolCase[] = [
 		args: () => ({ includeNutrition: false }),
 		maxBytes: 4_000,
 		check: (data, ctx) => {
-			expect(rows(data)).toHaveLength(6);
+			expect(rows(data)).toHaveLength(9);
 			for (const row of rows(data)) expect(row).not.toHaveProperty("nutrition");
 			expect(ctx.bytes("list_inventory:no-nutrition")).toBeLessThan(
 				ctx.bytes("list_inventory"),
@@ -633,6 +644,111 @@ export const TOOL_CASES: ToolCase[] = [
 			expect(record(data).quantity).toBe(700);
 		},
 	},
+	// #13 follow-up: names resolve against the pantry before vectors, and a
+	// clear winner applies even when scores are bunched. The Vectorize stub
+	// (vector-stub.ts) returns the live 1.11.47 scores for these names.
+	{
+		id: "adjust_cargo_item:egg-not-honey",
+		tool: "adjust_cargo_item",
+		// Honey 0.950, Free range eggs 0.989: the old 0.1 gap asked here.
+		args: () => ({ name: "egg", delta: -1 }),
+		maxBytes: 1_200,
+		check: (data, ctx) => {
+			expect(data).toMatchObject({
+				adjusted: true,
+				id: ctx.ids.cargoEggsId,
+				previousQuantity: 12,
+				quantity: 11,
+			});
+		},
+	},
+	{
+		id: "adjust_cargo_item:butter-not-peanut-butter",
+		tool: "adjust_cargo_item",
+		// E2E peanut butter 0.954, Unsalted butter 0.993.
+		args: () => ({ name: "butter", delta: -50 }),
+		maxBytes: 1_200,
+		check: (data, ctx) => {
+			expect(data).toMatchObject({
+				adjusted: true,
+				id: ctx.ids.cargoButterId,
+				previousQuantity: 250,
+				quantity: 200,
+			});
+		},
+	},
+	{
+		id: "adjust_cargo_item:asks-sorted-with-reason",
+		tool: "adjust_cargo_item",
+		// Unsalted butter 0.96 is top but is not peanut butter, so ask. The
+		// index returns the rows lowest score first.
+		args: () => ({ name: "peanut butter", delta: -10 }),
+		maxBytes: 1_800,
+		check: (data, ctx) => {
+			const reply = record(data);
+			expect(reply).toMatchObject({
+				adjusted: false,
+				requiresDisambiguation: true,
+				reason: "name_disagrees",
+			});
+			const candidates = reply.candidates as Row[];
+			expect(candidates.map((row) => row.id)).toEqual([
+				ctx.ids.cargoButterId,
+				ctx.ids.cargoPeanutButterId,
+			]);
+			expect(candidates.map((row) => row.matchScore)).toEqual([0.96, 0.95]);
+			expect(reply.note).toContain("The top pantry match");
+			expect(reply.note).not.toContain("Multiple");
+		},
+	},
+	{
+		id: "add_cargo_item:kimchi",
+		tool: "add_cargo_item",
+		// Impossible label values are saved but flagged.
+		args: () => ({
+			name: "E2E kimchi",
+			quantity: 300,
+			unit: "g",
+		}),
+		maxBytes: 3_000,
+		check: (data) => {
+			const item = record(record(data).item);
+			expect(item.name).toBe("E2E kimchi");
+			expect(item.quantity).toBe(300);
+			// nutrition-engine is off here, so no snapshot and no warnings.
+			// The per-100 g warnings are checked on the seeded Honey row.
+			expect(item).not.toHaveProperty("nutritionWarnings");
+		},
+	},
+	{
+		id: "adjust_cargo_item:just-added-exact-name",
+		tool: "adjust_cargo_item",
+		// The new line is never indexed in this suite, and the stub returns
+		// Honey 0.95 for this name. The pantry lookup runs first and wins.
+		args: () => ({ name: "e2e KIMCHI", delta: -100 }),
+		maxBytes: 1_200,
+		check: (data, ctx) => {
+			const added = record(record(ctx.data("add_cargo_item:kimchi")).item);
+			expect(data).toMatchObject({
+				adjusted: true,
+				id: added.id,
+				previousQuantity: 300,
+				quantity: 200,
+			});
+		},
+	},
+	{
+		id: "get_cargo_item:honey-untouched",
+		tool: "get_cargo_item",
+		args: (ctx) => ({ itemId: ctx.ids.cargoHoneyId }),
+		// 2418 B: snapshot plus three per-100 g warnings.
+		maxBytes: 3_000,
+		check: (data) => {
+			const honey = record(data);
+			expect(honey.quantity).toBe(340);
+			expect(warningCodes(honey)).toEqual(PER100G_CODES);
+		},
+	},
 	// Phase 3 (#14): a Meal with no ingredients is not "100% cookable".
 	{
 		id: "match_meals:strict-skips-empty",
@@ -683,7 +799,9 @@ export const TOOL_CASES: ToolCase[] = [
 			expect(proposed.map((row) => row.mealId)).not.toContain(
 				ctx.ids.mealEmptyId,
 			);
-			expect(plan.skippedNoIngredients).toBe(1);
+			// Names, not ids (#14 follow-up).
+			expect(plan.skippedNoIngredients).toEqual(["E2E empty meal"]);
+			expect(plan.skippedNoIngredientsCount).toBe(1);
 		},
 	},
 	// Phase 3 (#16): reads flag numbers that look wrong, values unchanged.
@@ -701,7 +819,10 @@ export const TOOL_CASES: ToolCase[] = [
 				"salt_without_sodium",
 			]);
 			const [, unmatched] = meal.nutritionWarnings as Warning[];
-			expect(unmatched?.message).toContain("salt, kidney beans");
+			// Salt has negligible calories, so only the beans are listed.
+			expect(unmatched?.message).toBe(
+				"No nutrition match for kidney beans; they add nothing to these numbers.",
+			);
 			expect(record(record(meal.nutrition).perServing).energyKcal).toBe(2400);
 		},
 	},
@@ -722,10 +843,13 @@ export const TOOL_CASES: ToolCase[] = [
 		maxBytes: 5_000,
 		check: (data, ctx) => {
 			const chili = rows(data).find((row) => row.id === ctx.ids.mealChiliId);
-			// Without ingredient lines only coverage and servings can be checked.
+			// The lines are read for the checks even though they are not returned.
+			expect(chili).not.toHaveProperty("ingredients");
 			expect(warningCodes(chili)).toEqual([
 				"low_coverage",
+				"unmatched_ingredients",
 				"servings_default_high_kcal",
+				"salt_without_sodium",
 			]);
 		},
 	},
@@ -738,6 +862,8 @@ export const TOOL_CASES: ToolCase[] = [
 			const item = record(data);
 			expect(warningCodes(item)).toEqual(["per_serving_equals_stock"]);
 			expect(record(record(item.nutrition).perServing).energyKcal).toBe(5880);
+			// "butter" and "peanut butter" above did not touch the jar.
+			expect(item.quantity).toBe(1);
 		},
 	},
 	{

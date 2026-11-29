@@ -43,12 +43,12 @@ import {
 	type NameMatchDisambiguationReason,
 	resolveStockNameInIndex,
 	STOCK_NAME_MATCH_THRESHOLD,
+	STOCK_NAME_SCORE_GAP,
+	sortByScoreDesc,
 	stockNameDisambiguationNote,
 	stockNamesAgree,
 } from "../name-match";
 import { defineSharedTool, type McpToolsEnv } from "../tool-runtime";
-
-const QUICK_EAT_NAME_SCORE_GAP = 0.1;
 
 function nutritionPrincipal(ctx: McpToolContext) {
 	const surface = resolveAgentSurface(ctx);
@@ -82,6 +82,7 @@ type QuickEatCargoData =
 			eaten: false;
 			requiresDisambiguation: true;
 			candidates: QuickEatCandidate[];
+			reason: NameMatchDisambiguationReason;
 			note: string;
 	  }
 	| ({
@@ -230,16 +231,18 @@ function fuelActionError(error: unknown): ToolEnvelope<never> | null {
 function disambiguationOk(
 	candidates: QuickEatCandidate[],
 	query: string,
-	reason: NameMatchDisambiguationReason = "close_scores",
+	reason: NameMatchDisambiguationReason,
 ) {
 	return ok("quick_eat_cargo", {
 		eaten: false as const,
 		requiresDisambiguation: true as const,
 		candidates,
+		reason,
 		note: stockNameDisambiguationNote(
 			query,
 			reason,
 			"retry quick_eat_cargo with that cargoId",
+			candidates.length,
 		),
 	});
 }
@@ -248,7 +251,7 @@ export function createQuickEatToolDefs(env: McpToolsEnv) {
 	return [
 		defineSharedTool({
 			name: "quick_eat_cargo",
-			description: `Log that the caller personally ate a pantry item. Resolves by cargoId, an exact name (case, accents and extra spaces ignored), or a single pantry line with the same food name. A semantic match is used only at or above the cook threshold (${STOCK_NAME_MATCH_THRESHOLD}) and only when its name agrees with the one given; anything else returns candidates and does not eat or create a line. If no pantry line matches, creates one for the eaten amount then deducts it (net 0, line kept as a restock reminder). When plan-fuel-actions is on, deducts that quantity once and logs Fuel on date (local noon that day; default today in the person's Fuel zone) with notes; logIntake:false deducts Cargo only and logs no Fuel. fuelLogged says which. A replay with the same operationKey and arguments returns the first result and does not deduct again. It does not create a provision or a Manifest snack. When that flag is off, Quick Eat places a Manifest snack and optionally logs private intake. Use for 'I ate / just ate / had a snack of X'. Do not use adjust_cargo_item for personal eating. stockWasShort applies to Quick Eat when they ate more than stock. Flag off requires cargo-quick-eat + nutrition-cook-log-split. Not medical advice.`,
+			description: `Log that the caller personally ate a pantry item. Resolves by cargoId, or by name against the pantry before any semantic search (so a line added a moment ago is found): an exact name (case, accents and extra spaces ignored), the same words in singular or plural, or a single pantry line with the same food name. A semantic match is used only at or above the cook threshold (${STOCK_NAME_MATCH_THRESHOLD}), only when its name agrees with the one given, and only when no other agreeing match scores within ${STOCK_NAME_SCORE_GAP}; anything else returns candidates (highest score first) with a reason and does not eat or create a line. If no pantry line matches, creates one for the eaten amount then deducts it (net 0, line kept as a restock reminder). When plan-fuel-actions is on, deducts that quantity once and logs Fuel on date (local noon that day; default today in the person's Fuel zone) with notes; logIntake:false deducts Cargo only and logs no Fuel. fuelLogged says which. A replay with the same operationKey and arguments returns the first result and does not deduct again. It does not create a provision or a Manifest snack. When that flag is off, Quick Eat places a Manifest snack and optionally logs private intake. Use for 'I ate / just ate / had a snack of X'. Do not use adjust_cargo_item for personal eating. stockWasShort applies to Quick Eat when they ate more than stock. Flag off requires cargo-quick-eat + nutrition-cook-log-split. Not medical advice.`,
 			inputSchema: z.object({
 				cargoId: UuidSchema.optional(),
 				name: z
@@ -386,6 +389,7 @@ export function createQuickEatToolDefs(env: McpToolsEnv) {
 								unit: row.unit,
 							})),
 							a.name,
+							"same_name",
 						);
 					} else {
 						const nameById = new Map(index.map((row) => [row.id, row.name]));
@@ -412,7 +416,7 @@ export function createQuickEatToolDefs(env: McpToolsEnv) {
 						const query = a.name;
 						const decision = decideStockNameMatch(
 							matches,
-							QUICK_EAT_NAME_SCORE_GAP,
+							STOCK_NAME_SCORE_GAP,
 							floors.ingredient,
 							(id) => {
 								const candidate =
@@ -437,12 +441,17 @@ export function createQuickEatToolDefs(env: McpToolsEnv) {
 									),
 								);
 								return disambiguationOk(
-									rows.map((row) => ({
-										id: row.id,
-										name: row.name,
-										quantity: row.quantity,
-										unit: row.unit,
-										matchScore: scoreById.get(row.id) ?? 0,
+									sortByScoreDesc(
+										rows.map((row) => ({
+											id: row.id,
+											name: row.name,
+											quantity: row.quantity,
+											unit: row.unit,
+											score: scoreById.get(row.id) ?? 0,
+										})),
+									).map(({ score, ...row }) => ({
+										...row,
+										matchScore: score,
 									})),
 									a.name,
 									decision.reason,

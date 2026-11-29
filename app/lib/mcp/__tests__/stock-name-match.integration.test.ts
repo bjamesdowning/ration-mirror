@@ -6,11 +6,12 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	compareMigrationNames,
 	splitDrizzleStatements,
 } from "~/lib/drizzle-sql";
+import { findSimilarCargoBatch } from "~/lib/vector.server";
 import { createMockEnv } from "~/test/helpers/mock-env";
 import { createSqliteD1 } from "~/test/helpers/sqlite-d1";
 import type { McpToolContext } from "../auth";
@@ -184,5 +185,153 @@ describe("adjust_cargo_item name matching on SQLite (#13)", () => {
 		});
 		expect(envelope.ok).toBe(false);
 		expect(quantity(sqlite, OTHER_CREME_ID)).toBe(500);
+	});
+});
+
+describe("adjust_cargo_item with bunched vector scores (#13 follow-up)", () => {
+	const EGGS_ID = "c0000000-0000-4000-8000-000000000011";
+	const HONEY_ID = "c0000000-0000-4000-8000-000000000012";
+	const BUTTER_ID = "c0000000-0000-4000-8000-000000000013";
+	const PB_ID = "c0000000-0000-4000-8000-000000000014";
+
+	beforeEach(() => {
+		vi.mocked(findSimilarCargoBatch).mockReset();
+		vi.mocked(findSimilarCargoBatch).mockResolvedValue(new Map());
+	});
+
+	function withRows(rows: Array<[string, string, number, string]>) {
+		const setupResult = setup();
+		const seconds = Math.floor(Date.now() / 1000);
+		const insert = setupResult.sqlite.prepare(
+			`INSERT INTO cargo (id, organization_id, name, quantity, unit, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		);
+		for (const [id, name, qty, unit] of rows) {
+			insert.run(id, ORG, name, qty, unit, seconds, seconds);
+		}
+		return setupResult;
+	}
+
+	function hits(
+		query: string,
+		list: Array<{ itemId: string; itemName: string; score: number }>,
+	) {
+		vi.mocked(findSimilarCargoBatch).mockResolvedValue(
+			new Map([[query, list]]),
+		);
+	}
+
+	it("uses a just-added exact name while vectors return another item", async () => {
+		const { env, sqlite } = withRows([
+			[HONEY_ID, "Honey", 340, "g"],
+			[EGGS_ID, "Eggs", 12, "unit"],
+		]);
+		// Eggs is not indexed yet; the index only has Honey, close by.
+		hits("eggs", [{ itemId: HONEY_ID, itemName: "Honey", score: 0.95 }]);
+		const envelope = await adjust(env).handler(ctx, {
+			name: "eggs",
+			delta: -2,
+		});
+		expect(envelope.ok).toBe(true);
+		expect(quantity(sqlite, EGGS_ID)).toBe(10);
+		expect(quantity(sqlite, HONEY_ID)).toBe(340);
+		expect(findSimilarCargoBatch).not.toHaveBeenCalled();
+	});
+
+	it("picks Butter, not Peanut butter, before any vector search", async () => {
+		const { env, sqlite } = withRows([
+			[PB_ID, "Peanut butter", 1000, "g"],
+			[BUTTER_ID, "Butter", 250, "g"],
+		]);
+		hits("butter", [
+			{ itemId: PB_ID, itemName: "Peanut butter", score: 0.993 },
+		]);
+		const envelope = await adjust(env).handler(ctx, {
+			name: "butter",
+			delta: -50,
+		});
+		expect(envelope.ok).toBe(true);
+		expect(quantity(sqlite, BUTTER_ID)).toBe(200);
+		expect(quantity(sqlite, PB_ID)).toBe(1000);
+		expect(findSimilarCargoBatch).not.toHaveBeenCalled();
+	});
+
+	it("applies the clear winner for egg with honey at 0.950", async () => {
+		const { env, sqlite } = withRows([
+			[HONEY_ID, "Honey", 340, "g"],
+			[EGGS_ID, "Free range eggs", 12, "unit"],
+		]);
+		hits("egg", [
+			{ itemId: HONEY_ID, itemName: "Honey", score: 0.95 },
+			{ itemId: EGGS_ID, itemName: "Free range eggs", score: 0.989 },
+		]);
+		const envelope = await adjust(env).handler(ctx, { name: "egg", delta: -1 });
+		expect(envelope.ok).toBe(true);
+		if (!envelope.ok) return;
+		expect(envelope.data).toMatchObject({ adjusted: true, id: EGGS_ID });
+		expect(quantity(sqlite, EGGS_ID)).toBe(11);
+	});
+
+	it("applies Unsalted butter for butter with peanut butter at 0.954", async () => {
+		const { env, sqlite } = withRows([
+			[PB_ID, "Peanut butter", 1000, "g"],
+			[BUTTER_ID, "Unsalted butter", 250, "g"],
+		]);
+		hits("butter", [
+			{ itemId: PB_ID, itemName: "Peanut butter", score: 0.954 },
+			{ itemId: BUTTER_ID, itemName: "Unsalted butter", score: 0.993 },
+		]);
+		const envelope = await adjust(env).handler(ctx, {
+			name: "butter",
+			delta: -50,
+		});
+		expect(envelope.ok).toBe(true);
+		expect(quantity(sqlite, BUTTER_ID)).toBe(200);
+		expect(quantity(sqlite, PB_ID)).toBe(1000);
+	});
+
+	it("returns sorted candidates and name_disagrees when the top hit is another food", async () => {
+		const { env, sqlite } = withRows([
+			[PB_ID, "Peanut butter", 1000, "g"],
+			[BUTTER_ID, "Unsalted butter", 250, "g"],
+		]);
+		hits("butter", [
+			{ itemId: BUTTER_ID, itemName: "Unsalted butter", score: 0.95 },
+			{ itemId: PB_ID, itemName: "Peanut butter", score: 0.993 },
+		]);
+		const envelope = await adjust(env).handler(ctx, {
+			name: "butter",
+			delta: -50,
+		});
+		expect(envelope.ok).toBe(true);
+		if (!envelope.ok) return;
+		const data = envelope.data as {
+			adjusted: boolean;
+			reason: string;
+			note: string;
+			candidates: Array<{ id: string; matchScore: number }>;
+		};
+		expect(data.adjusted).toBe(false);
+		expect(data.reason).toBe("name_disagrees");
+		expect(data.note).toContain("The top pantry match");
+		expect(data.candidates.map((c) => c.matchScore)).toEqual([0.993, 0.95]);
+		expect(data.candidates.map((c) => c.id)).toEqual([PB_ID, BUTTER_ID]);
+		expect(quantity(sqlite, BUTTER_ID)).toBe(250);
+		expect(quantity(sqlite, PB_ID)).toBe(1000);
+	});
+
+	it("explains a lone different-food hit without saying Multiple", async () => {
+		const { env, sqlite } = withRows([[HONEY_ID, "Honey", 340, "g"]]);
+		hits("egg", [{ itemId: HONEY_ID, itemName: "Honey", score: 0.99 }]);
+		const envelope = await adjust(env).handler(ctx, { name: "egg", delta: -1 });
+		expect(envelope.ok).toBe(true);
+		if (!envelope.ok) return;
+		expect(envelope.data).toMatchObject({
+			adjusted: false,
+			reason: "name_disagrees",
+			note: expect.stringContaining("The only pantry match"),
+		});
+		expect(JSON.stringify(envelope.data)).not.toContain("Multiple");
+		expect(quantity(sqlite, HONEY_ID)).toBe(340);
 	});
 });

@@ -7,8 +7,11 @@ import {
 	NAME_SEARCH_RECALL_THRESHOLD,
 	resolveStockNameInIndex,
 	STOCK_NAME_MATCH_THRESHOLD,
+	STOCK_NAME_SCORE_GAP,
+	sortByScoreDesc,
 	stockNameDisambiguationNote,
 	stockNameKey,
+	stockNameSingular,
 	stockNamesAgree,
 } from "../name-match";
 
@@ -239,5 +242,221 @@ describe("decideStockNameMatch name agreement (#13)", () => {
 		);
 		expect(note).toContain("different food");
 		expect(note).toContain("Nothing was changed");
+	});
+});
+
+describe("bunched vector scores (#13 follow-up)", () => {
+	// Live 1.11.47 scores reported by Ration Chef.
+	const names: Record<string, string> = {
+		eggs: "Free range eggs",
+		honey: "Honey",
+		butter: "Unsalted butter",
+		pb: "Peanut butter",
+		whole: "Whole milk",
+		semi: "Semi-skimmed milk",
+		oat: "Oat milk",
+		basmati: "Basmati rice",
+		vinegar: "Rice vinegar",
+	};
+	const decide = (
+		query: string,
+		matches: { itemId: string; score: number }[],
+	) =>
+		decideStockNameMatch(
+			matches,
+			STOCK_NAME_SCORE_GAP,
+			STOCK_NAME_MATCH_THRESHOLD,
+			(id) => stockNamesAgree(query, names[id] ?? ""),
+		);
+
+	it("documents a gap below the observed 0.039 lead", () => {
+		expect(STOCK_NAME_SCORE_GAP).toBe(0.03);
+		expect(0.989 - 0.95).toBeGreaterThan(STOCK_NAME_SCORE_GAP);
+		expect(0.993 - 0.954).toBeGreaterThan(STOCK_NAME_SCORE_GAP);
+	});
+
+	it("applies eggs for egg when honey scores 0.950", () => {
+		expect(
+			decide("egg", [
+				{ itemId: "honey", score: 0.95 },
+				{ itemId: "eggs", score: 0.989 },
+			]),
+		).toEqual({ kind: "use", itemId: "eggs" });
+	});
+
+	it("applies butter for butter when peanut butter scores 0.954", () => {
+		expect(
+			decide("butter", [
+				{ itemId: "pb", score: 0.954 },
+				{ itemId: "butter", score: 0.993 },
+			]),
+		).toEqual({ kind: "use", itemId: "butter" });
+	});
+
+	it("never applies peanut butter for butter, even as the top hit", () => {
+		const decision = decide("butter", [
+			{ itemId: "pb", score: 0.993 },
+			{ itemId: "butter", score: 0.954 },
+		]);
+		expect(decision).toMatchObject({
+			kind: "disambiguate",
+			reason: "name_disagrees",
+		});
+		if (decision.kind === "disambiguate") {
+			expect(decision.matches.map((m) => m.itemId)).toEqual(["pb", "butter"]);
+		}
+	});
+
+	it("never applies honey for egg", () => {
+		expect(decide("egg", [{ itemId: "honey", score: 0.99 }])).toMatchObject({
+			kind: "disambiguate",
+			reason: "name_disagrees",
+		});
+	});
+
+	it("asks when two agreeing hits are inside the gap", () => {
+		const decision = decide("milk", [
+			{ itemId: "semi", score: 0.95 },
+			{ itemId: "whole", score: 0.97 },
+		]);
+		expect(decision).toMatchObject({
+			kind: "disambiguate",
+			reason: "close_scores",
+		});
+		if (decision.kind === "disambiguate") {
+			expect(decision.matches.map((m) => m.itemId)).toEqual(["whole", "semi"]);
+		}
+	});
+
+	it("keeps rice off Rice vinegar and oat milk off Whole milk", () => {
+		expect(
+			decide("rice", [
+				{ itemId: "vinegar", score: 0.99 },
+				{ itemId: "basmati", score: 0.9 },
+			]),
+		).toMatchObject({ kind: "disambiguate", reason: "name_disagrees" });
+		expect(
+			decide("oat milk", [{ itemId: "whole", score: 0.99 }]),
+		).toMatchObject({ kind: "disambiguate", reason: "name_disagrees" });
+		expect(decide("milk", [{ itemId: "oat", score: 0.99 }])).toMatchObject({
+			kind: "disambiguate",
+			reason: "name_disagrees",
+		});
+	});
+
+	it("sorts by score, highest first, keeping ties in order", () => {
+		expect(
+			sortByScoreDesc([
+				{ id: "a", score: 0.7 },
+				{ id: "b", score: 0.9 },
+				{ id: "c", score: 0.7 },
+			]).map((row) => row.id),
+		).toEqual(["b", "a", "c"]);
+	});
+});
+
+describe("stockNamesAgree food-changing words (#13 follow-up)", () => {
+	it.each([
+		["butter", "Peanut butter"],
+		["milk", "Oat milk"],
+		["milk", "Coconut milk"],
+		["flour", "Rice flour"],
+		["oil", "Sesame oil"],
+	])("refuses: %s / %s", (query, candidate) => {
+		expect(stockNamesAgree(query, candidate)).toBe(false);
+	});
+
+	it.each([
+		["butter", "Unsalted butter"],
+		["egg", "Free range eggs"],
+		["peanut butter", "Smooth peanut butter"],
+		["oat milk", "Oat milk"],
+		["rice", "Basmati rice"],
+	])("agrees: %s / %s", (query, candidate) => {
+		expect(stockNamesAgree(query, candidate)).toBe(true);
+	});
+});
+
+describe("resolveStockNameInIndex singular/plural tier (#13 follow-up)", () => {
+	it("makes only the last word singular", () => {
+		expect(stockNameSingular("Eggs")).toBe("egg");
+		expect(stockNameSingular("  Large  EGGS ")).toBe("large egg");
+		expect(stockNameSingular("Cherry tomatoes")).toBe("cherry tomato");
+	});
+
+	it("picks Eggs over Large eggs for egg", () => {
+		const rows = [
+			{ id: "large", name: "Large eggs" },
+			{ id: "eggs", name: "Eggs" },
+			{ id: "honey", name: "Honey" },
+		];
+		expect(resolveStockNameInIndex(rows, "egg")).toEqual({
+			kind: "use",
+			row: rows[1],
+		});
+		expect(resolveStockNameInIndex(rows, "large egg")).toEqual({
+			kind: "use",
+			row: rows[0],
+		});
+	});
+
+	it("picks Butter over Peanut butter for butter", () => {
+		const rows = [
+			{ id: "pb", name: "Peanut butter" },
+			{ id: "butter", name: "Butter" },
+		];
+		expect(resolveStockNameInIndex(rows, "BUTTER")).toEqual({
+			kind: "use",
+			row: rows[1],
+		});
+	});
+
+	it("returns same-key rows sorted by name when no stricter tier decides", () => {
+		const rows = [
+			{ id: "m", name: "Medium eggs" },
+			{ id: "l", name: "Large eggs" },
+		];
+		const result = resolveStockNameInIndex(rows, "eggs");
+		expect(result.kind).toBe("ambiguous");
+		if (result.kind === "ambiguous") {
+			expect(result.rows.map((row) => row.name)).toEqual([
+				"Large eggs",
+				"Medium eggs",
+			]);
+		}
+	});
+});
+
+describe("stockNameDisambiguationNote counts (#13 follow-up)", () => {
+	const retry = "retry with itemId";
+
+	it("never says Multiple for one candidate", () => {
+		for (const reason of [
+			"below_cook_threshold",
+			"name_disagrees",
+			"close_scores",
+		] as const) {
+			const note = stockNameDisambiguationNote("egg", reason, retry, 1);
+			expect(note).not.toMatch(/multiple|\bitems\b|which candidate/i);
+			expect(note).toContain("Nothing was changed");
+		}
+		expect(
+			stockNameDisambiguationNote("egg", "name_disagrees", retry, 1),
+		).toContain("The only pantry match");
+	});
+
+	it("counts several candidates", () => {
+		expect(
+			stockNameDisambiguationNote("milk", "close_scores", retry, 2),
+		).toContain("2 pantry items matched");
+		expect(
+			stockNameDisambiguationNote("milk", "close_scores", retry, 2),
+		).toContain(String(STOCK_NAME_SCORE_GAP));
+		expect(
+			stockNameDisambiguationNote("eggs", "same_name", retry, 3),
+		).toContain("3 pantry items have the same name");
+		expect(
+			stockNameDisambiguationNote("butter", "name_disagrees", retry, 2),
+		).toContain("The top pantry match");
 	});
 });

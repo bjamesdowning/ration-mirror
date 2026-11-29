@@ -338,6 +338,8 @@ describe("quick_eat_cargo", () => {
 		expect(envelope.data).toMatchObject({
 			eaten: false,
 			requiresDisambiguation: true,
+			reason: "same_name",
+			note: expect.stringContaining("2 pantry items have the same name"),
 		});
 		expect(ingestCargoItems).not.toHaveBeenCalled();
 		expect(quickEatFromCargo).not.toHaveBeenCalled();
@@ -528,9 +530,11 @@ describe("quick_eat_cargo", () => {
 			expect(envelope.data).toMatchObject({
 				eaten: false,
 				requiresDisambiguation: true,
-				note: expect.stringContaining("Nothing was changed"),
+				reason: "name_disagrees",
+				note: expect.stringContaining("The only pantry match"),
 				candidates: [expect.objectContaining({ id: CARGO_ID })],
 			});
+			expect(JSON.stringify(envelope.data)).not.toContain("Multiple");
 			expect(ingestCargoItems).not.toHaveBeenCalled();
 			expect(quickEatFromCargo).not.toHaveBeenCalled();
 		});
@@ -581,6 +585,145 @@ describe("quick_eat_cargo", () => {
 				expect.anything(),
 				expect.objectContaining({ cargoId: NEW_ID }),
 			);
+		});
+	});
+
+	describe("bunched vector scores (#13 follow-up)", () => {
+		const EGGS_ID = "33333333-3333-4333-8333-333333333333";
+		const HONEY_ID = "44444444-4444-4444-8444-444444444444";
+		const WHOLE_ID = "55555555-5555-4555-8555-555555555555";
+		const SEMI_ID = "66666666-6666-4666-8666-666666666666";
+		const row = (id: string, name: string) => ({
+			id,
+			name,
+			domain: "food",
+			quantity: 6,
+			unit: "unit",
+		});
+
+		async function run(name: string) {
+			const defs = createQuickEatToolDefs({} as never);
+			const tool = defs[0];
+			if (!tool) throw new Error("expected quick_eat_cargo");
+			return tool.handler(baseCtx, { name, quantity: 1, operationKey: OP_KEY });
+		}
+
+		async function eatsAs(id: string, name: string) {
+			const { getCargoItem } = await import("~/lib/cargo.server");
+			vi.mocked(getCargoItem).mockResolvedValue({
+				id,
+				name,
+				quantity: 6,
+				unit: "unit",
+			} as never);
+			const { quickEatFromCargo } = await import(
+				"~/lib/cargo-quick-eat.server"
+			);
+			vi.mocked(quickEatFromCargo).mockResolvedValue(eatResult);
+			return quickEatFromCargo;
+		}
+
+		it("uses a just-added exact name even when vectors only return another item", async () => {
+			await mockFlags(false);
+			const { fetchOrgCargoIndex } = await import("~/lib/cargo-index.server");
+			vi.mocked(fetchOrgCargoIndex).mockResolvedValue([
+				row(HONEY_ID, "Honey"),
+				row(EGGS_ID, "Eggs"),
+			]);
+			const { findSimilarCargoBatch } = await import("~/lib/vector.server");
+			// Eggs is not indexed yet: the index only knows Honey.
+			vi.mocked(findSimilarCargoBatch).mockResolvedValue(
+				new Map([
+					["eggs", [{ itemId: HONEY_ID, score: 0.95, itemName: "Honey" }]],
+				]),
+			);
+			const eat = await eatsAs(EGGS_ID, "Eggs");
+			const envelope = await run("eggs");
+			expect(envelope.ok).toBe(true);
+			expect(findSimilarCargoBatch).not.toHaveBeenCalled();
+			expect(eat).toHaveBeenCalledWith(
+				expect.anything(),
+				"org-1",
+				expect.anything(),
+				expect.anything(),
+				expect.objectContaining({ cargoId: EGGS_ID }),
+			);
+		});
+
+		it("eats eggs for egg when honey scores 0.950 and eggs 0.989", async () => {
+			await mockFlags(false);
+			const { fetchOrgCargoIndex } = await import("~/lib/cargo-index.server");
+			vi.mocked(fetchOrgCargoIndex).mockResolvedValue([
+				row(HONEY_ID, "Honey"),
+				row(EGGS_ID, "Free range eggs"),
+			]);
+			const { findSimilarCargoBatch } = await import("~/lib/vector.server");
+			vi.mocked(findSimilarCargoBatch).mockResolvedValue(
+				new Map([
+					[
+						"egg",
+						[
+							{ itemId: HONEY_ID, score: 0.95, itemName: "Honey" },
+							{ itemId: EGGS_ID, score: 0.989, itemName: "Free range eggs" },
+						],
+					],
+				]),
+			);
+			const eat = await eatsAs(EGGS_ID, "Free range eggs");
+			const envelope = await run("egg");
+			expect(envelope.ok).toBe(true);
+			if (!envelope.ok) return;
+			expect(envelope.data).toMatchObject({ eaten: true, created: false });
+			expect(eat).toHaveBeenCalledWith(
+				expect.anything(),
+				"org-1",
+				expect.anything(),
+				expect.anything(),
+				expect.objectContaining({ cargoId: EGGS_ID }),
+			);
+		});
+
+		it("returns close candidates highest score first with a reason", async () => {
+			await mockFlags(false);
+			const { fetchOrgCargoIndex } = await import("~/lib/cargo-index.server");
+			vi.mocked(fetchOrgCargoIndex).mockResolvedValue([
+				row(SEMI_ID, "Semi-skimmed milk"),
+				row(WHOLE_ID, "Whole milk"),
+			]);
+			const { findSimilarCargoBatch } = await import("~/lib/vector.server");
+			vi.mocked(findSimilarCargoBatch).mockResolvedValue(
+				new Map([
+					[
+						"milk",
+						[
+							{ itemId: SEMI_ID, score: 0.95, itemName: "Semi-skimmed milk" },
+							{ itemId: WHOLE_ID, score: 0.97, itemName: "Whole milk" },
+						],
+					],
+				]),
+			);
+			const { getCargoByIds } = await import("~/lib/cargo.server");
+			// Database order, not score order.
+			vi.mocked(getCargoByIds).mockResolvedValue([
+				{ id: SEMI_ID, name: "Semi-skimmed milk", quantity: 1, unit: "l" },
+				{ id: WHOLE_ID, name: "Whole milk", quantity: 1, unit: "l" },
+			] as never);
+			const { quickEatFromCargo } = await import(
+				"~/lib/cargo-quick-eat.server"
+			);
+			const envelope = await run("milk");
+			expect(envelope.ok).toBe(true);
+			if (!envelope.ok) return;
+			const data = envelope.data as {
+				reason: string;
+				note: string;
+				candidates: Array<{ id: string; matchScore: number }>;
+			};
+			expect(data.reason).toBe("close_scores");
+			expect(data.candidates.map((c) => c.id)).toEqual([WHOLE_ID, SEMI_ID]);
+			expect(data.candidates.map((c) => c.matchScore)).toEqual([0.97, 0.95]);
+			expect(data.note).toContain("2 pantry items matched");
+			expect(quickEatFromCargo).not.toHaveBeenCalled();
 		});
 	});
 

@@ -86,6 +86,13 @@ describe("MCP destructive annotations", () => {
 		const def = defs.find((d) => d.name === "get_context");
 		expect(def?.description).toContain("how the caller signed in");
 		expect(def?.description).toContain("returns no kitchen, user, or key ids");
+		// OAuth replies usually carry no keyName; the text must not promise it.
+		expect(def?.description).toContain(
+			"OAuth sign-ins usually have no keyName",
+		);
+		expect(def?.description).not.toContain(
+			"plus keyName when the key has a readable name",
+		);
 	});
 
 	it("no tool description says 'no second host approval step'", () => {

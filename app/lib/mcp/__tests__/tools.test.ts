@@ -933,10 +933,11 @@ describe("MCP tools", () => {
 			expect(env.data[0].directions).toBeUndefined();
 			expect(env.data[0].attributions).toBeUndefined();
 			expect(env.meta.ingredients).toBe("omitted");
+			// Lines are loaded for nutritionWarnings (#16), not returned.
 			expect(getMealsPage).toHaveBeenCalledWith(
 				expect.anything(),
 				"org-test-123",
-				expect.objectContaining({ includeIngredients: false }),
+				expect.objectContaining({ includeIngredients: true }),
 			);
 		});
 
@@ -1224,6 +1225,48 @@ describe("MCP tools", () => {
 				expect.any(Array),
 				expect.objectContaining({ skipVectorPhase: true }),
 			);
+		});
+
+		it("saves implausible nutrition but flags it (#16 follow-up)", async () => {
+			const nutrition = {
+				source: "user_override",
+				per100g: { energyKcal: 5000, proteinG: 90, fatG: 90, carbG: 90 },
+			};
+			vi.mocked(ingestCargoItems).mockResolvedValueOnce([
+				{
+					status: "created",
+					item: {
+						id: "c98",
+						name: "Mystery bar",
+						quantity: 100,
+						unit: "g",
+						nutrition,
+					},
+				} as never,
+			]);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(
+					server,
+					"add_cargo_item",
+				)({
+					name: "Mystery bar",
+					quantity: 100,
+					unit: "g",
+					nutrition: {
+						per100g: { energyKcal: 5000, proteinG: 90, fatG: 90, carbG: 90 },
+					},
+				}),
+			);
+			expect(data.status).toBe("created");
+			expect(
+				data.item.nutritionWarnings.map((w: { code: string }) => w.code),
+			).toEqual([
+				"per100g_energy_too_high",
+				"per100g_macros_over_100g",
+				"per100g_energy_macro_mismatch",
+			]);
+			expect(data.item.nutrition.per100g.energyKcal).toBe(5000);
 		});
 
 		it("normalizes litres alias to l before ingest (onboarding case)", async () => {
@@ -2065,6 +2108,11 @@ describe("MCP tools", () => {
 								orderIndex: 0,
 							},
 							{ ingredientName: "salt", isOptional: false, orderIndex: 1 },
+							{
+								ingredientName: "kidney beans",
+								isOptional: false,
+								orderIndex: 2,
+							},
 						],
 						nutrition: {
 							perServing: { energyKcal: 2400, proteinG: 150, sodiumMg: null },
@@ -2146,9 +2194,11 @@ describe("MCP tools", () => {
 				"servings_default_high_kcal",
 				"salt_without_sodium",
 			]);
+			// Sea salt has negligible calories, so it is not "unmatched".
 			expect(data.nutritionWarnings[1].message).toContain(
-				"kidney beans, sea salt",
+				"No nutrition match for kidney beans;",
 			);
+			expect(data.nutritionWarnings[1].message).not.toContain("salt");
 			// The numbers themselves are unchanged.
 			expect(data.nutrition.perServing.energyKcal).toBe(2400);
 		});
@@ -2173,7 +2223,7 @@ describe("MCP tools", () => {
 			expect(data).not.toHaveProperty("nutritionWarnings");
 		});
 
-		it("list_meals flags what it can without ingredient lines", async () => {
+		it("list_meals loads lines for the checks but does not return them", async () => {
 			vi.mocked(getMealsPage).mockResolvedValueOnce({
 				items: [chili],
 				nextCursor: null,
@@ -2182,8 +2232,59 @@ describe("MCP tools", () => {
 			const data = parseOk(await getToolHandler(server, "list_meals")({}));
 			expect(codes(data[0])).toEqual([
 				"low_coverage",
+				"unmatched_ingredients",
 				"servings_default_high_kcal",
+				"salt_without_sodium",
 			]);
+			expect(data[0]).not.toHaveProperty("ingredients");
+			expect(getMealsPage).toHaveBeenCalledWith(
+				expect.anything(),
+				"org-test-123",
+				expect.objectContaining({ includeIngredients: true }),
+			);
+		});
+
+		it("ignores water, salt and spices for coverage and unmatched (#16)", async () => {
+			const { getMeal } = await import("~/lib/meals.server");
+			vi.mocked(getMeal).mockResolvedValueOnce({
+				...chili,
+				servings: 4,
+				nutrition: {
+					perServing: { energyKcal: 500, sodiumMg: 400 },
+					// 500 g matched of 1600 g: the rest is water and spices.
+					coverage: 0.3125,
+					attributions: [{ ingredientIndex: 0, grams: 500 }],
+				},
+				ingredients: [
+					{ ...chili.ingredients[0], orderIndex: 0 },
+					{
+						ingredientName: "water",
+						quantity: 1000,
+						unit: "ml",
+						isOptional: false,
+						orderIndex: 1,
+					},
+					{
+						ingredientName: "baking powder",
+						quantity: 1,
+						unit: "tsp",
+						isOptional: false,
+						orderIndex: 2,
+					},
+					{
+						ingredientName: "ground cumin",
+						quantity: 2,
+						unit: "tsp",
+						isOptional: false,
+						orderIndex: 3,
+					},
+				],
+			} as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(server, "get_meal")({ mealId: chili.id }),
+			);
+			expect(data).not.toHaveProperty("nutritionWarnings");
 		});
 
 		it("get_cargo_item flags a per-serving that equals the whole stock", async () => {
@@ -2246,7 +2347,10 @@ describe("MCP tools", () => {
 			expect(
 				data.proposed.map((row: { mealName: string }) => row.mealName),
 			).toEqual(["Soup"]);
-			expect(data.skippedNoIngredients).toBe(1);
+			expect(data.skippedNoIngredients).toEqual(["Empty"]);
+			expect(data.skippedNoIngredientsCount).toBe(1);
+			// Names only, never the meal id ("empty").
+			expect(data.skippedNoIngredients).not.toContain("empty");
 			expect(matchMeals).toHaveBeenCalledWith(
 				expect.anything(),
 				"org-test-123",
@@ -2643,6 +2747,59 @@ describe("MCP tools", () => {
 			});
 			expect(result.content[0]?.text).toContain("Rate limit exceeded");
 			expect(updateItem).not.toHaveBeenCalled();
+		});
+
+		it("flags implausible nutrition on update without rejecting it", async () => {
+			vi.mocked(updateItem).mockResolvedValueOnce({
+				id: "c1",
+				name: "Butter",
+				quantity: 250,
+				unit: "g",
+				domain: "food",
+				expiresAt: null,
+				nutrition: {
+					source: "user_override",
+					per100g: { energyKcal: 1200, proteinG: 1, fatG: 81, carbG: 1 },
+				},
+			} as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(
+					server,
+					"update_cargo_item",
+				)({
+					itemId: "00000000-0000-0000-0000-000000000001",
+					nutrition: {
+						per100g: { energyKcal: 1200, proteinG: 1, fatG: 81, carbG: 1 },
+					},
+				}),
+			);
+			expect(
+				data.nutritionWarnings.map((w: { code: string }) => w.code),
+			).toEqual(["per100g_energy_too_high"]);
+		});
+
+		it("adds no nutritionWarnings for plausible nutrition", async () => {
+			vi.mocked(updateItem).mockResolvedValueOnce({
+				id: "c1",
+				name: "Butter",
+				quantity: 250,
+				unit: "g",
+				domain: "food",
+				expiresAt: null,
+				nutrition: {
+					source: "user_override",
+					per100g: { energyKcal: 717, proteinG: 0.9, fatG: 81, carbG: 0.1 },
+				},
+			} as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(
+					server,
+					"update_cargo_item",
+				)({ itemId: "00000000-0000-0000-0000-000000000001", quantity: 250 }),
+			);
+			expect(data).not.toHaveProperty("nutritionWarnings");
 		});
 
 		it("updates item and returns new state", async () => {

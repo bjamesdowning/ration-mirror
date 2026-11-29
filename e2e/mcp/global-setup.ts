@@ -4,8 +4,9 @@
  * 1. Bundle the real ration-mcp worker with `wrangler deploy --dry-run`
  *    (the same bundle Workers Builds ships; nothing is uploaded).
  * 2. Load that bundle in Miniflare with in-memory local bindings only:
- *    D1 (DB, NUTRITION_DB), KV, and R2. No AI, Vectorize, Flagship,
- *    analytics, or any remote binding. No secrets.
+ *    D1 (DB, NUTRITION_DB), KV, R2, and a deterministic Vectorize stub
+ *    worker (`vector-stub.ts`). No AI, real Vectorize, Flagship, analytics,
+ *    or any remote binding. No secrets.
  * 3. Apply drizzle/*.sql to the local D1, seed one test kitchen, and mint a
  *    test API key.
  * 4. Serve the worker on 127.0.0.1 and hand the URL and key to the tests.
@@ -32,7 +33,19 @@ import {
 	compareMigrationNames,
 	splitDrizzleStatements,
 } from "../../app/lib/drizzle-sql";
-import { type SeedDatabase, type SeedResult, seedMcpKitchen } from "./seed";
+import {
+	SEED_IDS,
+	type SeedDatabase,
+	type SeedResult,
+	seedMcpKitchen,
+} from "./seed";
+import {
+	VECTOR_STUB_EXPORT,
+	VECTOR_STUB_WORKER,
+	vectorCacheEntries,
+	vectorScenarios,
+	vectorStubSource,
+} from "./vector-stub";
 
 declare module "vitest" {
 	export interface ProvidedContext {
@@ -226,6 +239,12 @@ export default async function setup(project: TestProject) {
 	const { compatibilityDate, compatibilityFlags } = readWorkerConfig();
 	const bundle = bundleWorker(join(workdir, "bundle"));
 	const blockedHosts = new Set<string>();
+	const scenarios = vectorScenarios(SEED_IDS);
+	const vectorStub = {
+		type: "worker" as const,
+		worker: VECTOR_STUB_WORKER,
+		exportName: VECTOR_STUB_EXPORT,
+	};
 
 	const mf = new Miniflare({
 		host: "127.0.0.1",
@@ -254,6 +273,9 @@ export default async function setup(project: TestProject) {
 						NUTRITION_DB: { type: "d1", id: "mcp-e2e-nutrition" },
 						RATION_KV: { type: "kv", id: "mcp-e2e-kv" },
 						STORAGE: { type: "r2", name: "mcp-e2e-storage" },
+						// Deterministic scores for a few names (#13 follow-up).
+						VECTORIZE: vectorStub,
+						VECTORIZE_EG2: vectorStub,
 					},
 					manifest: bundle,
 				},
@@ -261,6 +283,22 @@ export default async function setup(project: TestProject) {
 					outboundService: {
 						type: "fetcher",
 						handler: loopbackOnly(blockedHosts),
+					},
+				},
+			},
+			{
+				config: {
+					name: VECTOR_STUB_WORKER,
+					compatibilityDate,
+					env: {},
+					manifest: {
+						mainModule: "vector-stub.mjs",
+						modules: {
+							"vector-stub.mjs": {
+								type: "esm",
+								contents: vectorStubSource(scenarios, SEED_IDS.organizationId),
+							},
+						},
 					},
 				},
 			},
@@ -275,6 +313,11 @@ export default async function setup(project: TestProject) {
 		)) as unknown as SeedDatabase;
 		const applied = await migrate(db);
 		const seed = await seedMcpKitchen(db);
+		// Cached embeddings for the stub's query names, so no AI is needed.
+		const kv = await mf.getKVNamespace("RATION_KV", WORKER_NAME);
+		for (const entry of vectorCacheEntries(scenarios)) {
+			await kv.put(entry.key, entry.value);
+		}
 		console.log(
 			`[mcp-e2e] worker at ${url.origin}; ${applied} migrations; kitchen seeded for ${seed.today}`,
 		);

@@ -266,7 +266,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_context",
 			description:
-				"Return how the caller signed in (authMethod, plus keyName when the key has a readable name), scopes, capabilities, onboarding, a slim kitchen tier/credits snapshot, temporal (today and expiry semantics), the MCP version, and suggested next actions. It returns no kitchen, user, or key ids. For full pantry/manifest/supply status prefer get_kitchen_summary.",
+				"Return how the caller signed in (authMethod, plus keyName for an API key with a readable name; OAuth sign-ins usually have no keyName, so do not rely on it), scopes, capabilities, onboarding, a slim kitchen tier/credits snapshot, temporal (today and expiry semantics), the MCP version, and suggested next actions. It returns no kitchen, user, or key ids. For full pantry/manifest/supply status prefer get_kitchen_summary.",
 			inputSchema: z.object({}),
 			scopes: ["mcp:read"],
 			rateLimitCategory: "mcp_list",
@@ -885,7 +885,9 @@ export function createReadToolDefs(env: McpToolsEnv) {
 						cursor,
 						tag: a.tag,
 						domain: a.domain,
-						includeIngredients,
+						// Always load lines: the warnings need them to ignore water,
+						// salt and spices (#16). They are returned only on request.
+						includeIngredients: true,
 					},
 				);
 				const mapped = items.map((m) => ({
@@ -917,7 +919,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 							nutrition: m.nutrition,
 							nutritionStatus: m.nutritionStatus,
 							servings: m.servings,
-							ingredients: includeIngredients ? m.ingredients : null,
+							ingredients: m.ingredients,
 						}),
 					),
 				}));

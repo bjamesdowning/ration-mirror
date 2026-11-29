@@ -28,11 +28,18 @@ import { err, ok, type ToolEnvelope } from "../envelope";
 import {
 	decideStockNameMatch,
 	NAME_SEARCH_RECALL_THRESHOLD,
+	type NameMatchDisambiguationReason,
 	resolveStockNameInIndex,
 	STOCK_NAME_MATCH_THRESHOLD,
+	STOCK_NAME_SCORE_GAP,
+	sortByScoreDesc,
 	stockNameDisambiguationNote,
 	stockNamesAgree,
 } from "../name-match";
+import {
+	cargoNutritionWarnings,
+	withNutritionWarnings,
+} from "../nutrition-warnings";
 import {
 	defineSharedTool,
 	type McpToolsEnv,
@@ -49,9 +56,6 @@ const CARGO_QTY_MIN0 = z
 /** Shared unit field description for inventory write tools. */
 const UNIT_ARG_DESCRIPTION = UNIT_FIELD_DESCRIPTION;
 
-/** Min score gap between #1 and #2 to auto-pick a name match without asking. */
-const ADJUST_NAME_SCORE_GAP = 0.1;
-
 type AdjustCargoItemData = {
 	adjusted: boolean;
 	requiresDisambiguation?: boolean;
@@ -62,6 +66,7 @@ type AdjustCargoItemData = {
 		unit: string;
 		matchScore: number;
 	}>;
+	reason?: NameMatchDisambiguationReason;
 	note?: string;
 	id?: string;
 	name?: string;
@@ -78,7 +83,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "add_cargo_item",
 			description:
-				"Add a single pantry item. Skips fuzzy Vectorize merge (no Ration credits). Exact-name merge still applies. For 2+ items or a receipt/list, use preview_inventory_import → apply_inventory_import instead. Quantity must be greater than 0. Optional nutrition override (user_override); when omitted and nutrition-engine is on, USDA is auto-resolved from the item name.",
+				"Add a single pantry item. Skips fuzzy Vectorize merge (no Ration credits). Exact-name merge still applies. For 2+ items or a receipt/list, use preview_inventory_import → apply_inventory_import instead. Quantity must be greater than 0. Optional nutrition override (user_override); when omitted and nutrition-engine is on, USDA is auto-resolved from the item name. Implausible nutrition is saved as given, and item.nutritionWarnings (only when present) flags it, for example over 900 kcal or over 100 g of macros per 100 g; confirm those numbers with the person.",
 			inputSchema: z.object({
 				name: z.string().min(1),
 				quantity: z
@@ -165,7 +170,12 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 									quantity: result.item.quantity,
 									unit: result.item.unit,
 									...(result.item.nutrition
-										? { nutrition: result.item.nutrition }
+										? {
+												nutrition: result.item.nutrition,
+												...withNutritionWarnings(
+													cargoNutritionWarnings(result.item),
+												),
+											}
 										: {}),
 								}
 							: undefined,
@@ -186,7 +196,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "update_cargo_item",
 			description:
-				"Set absolute fields on a pantry item (name, quantity, unit, expiry, domain, tags, optional nutrition override). Quantity may be 0 (out of stock; item remains as a restock reminder). Pass expiresAt as null (or empty string) to clear expiry; omit expiresAt to leave it unchanged. When nutrition is omitted and name changes, USDA may auto-resolve if nutrition-engine is on. Use remove_cargo_item only when the user wants the line deleted. For relative changes like 'ate 2', prefer adjust_cargo_item.",
+				"Set absolute fields on a pantry item (name, quantity, unit, expiry, domain, tags, optional nutrition override). Quantity may be 0 (out of stock; item remains as a restock reminder). Pass expiresAt as null (or empty string) to clear expiry; omit expiresAt to leave it unchanged. When nutrition is omitted and name changes, USDA may auto-resolve if nutrition-engine is on. Use remove_cargo_item only when the user wants the line deleted. For relative changes like 'ate 2', prefer adjust_cargo_item. Implausible nutrition is saved as given, and nutritionWarnings (only when present) flags it; confirm those numbers with the person.",
 			inputSchema: z.object({
 				itemId: UuidSchema,
 				name: z.string().min(1).optional(),
@@ -259,7 +269,12 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 						unit: updated.unit,
 						domain: updated.domain,
 						expiresAt: updated.expiresAt,
-						...(updated.nutrition ? { nutrition: updated.nutrition } : {}),
+						...(updated.nutrition
+							? {
+									nutrition: updated.nutrition,
+									...withNutritionWarnings(cargoNutritionWarnings(updated)),
+								}
+							: {}),
 						...(coerced?.normalizedFrom
 							? { unitNormalizedFrom: coerced.normalizedFrom }
 							: {}),
@@ -270,7 +285,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "adjust_cargo_item",
-			description: `Change pantry quantity by a relative delta (e.g. delta:-2 when stock was used or wasted). Floors at 0; the item stays in Cargo. For personal eating / 'I just ate X', use quick_eat_cargo instead (creates a missing line, Manifest snack, optional intake). Provide itemId, or name. An exact name is applied, ignoring case, accents and extra spaces, as is a single pantry line with the same food name (plural, word order, prep words). A semantic match is applied only at or above the cook threshold (${STOCK_NAME_MATCH_THRESHOLD}) and only when its name agrees with yours ('milk' can be 'Whole milk'; 'rice' is never 'Rice vinegar'); anything else returns candidates and does not change quantity. For absolute set (including 0), use update_cargo_item. For bulk add, use preview_inventory_import.`,
+			description: `Change pantry quantity by a relative delta (e.g. delta:-2 when stock was used or wasted). Floors at 0; the item stays in Cargo. For personal eating / 'I just ate X', use quick_eat_cargo instead (creates a missing line, Manifest snack, optional intake). Provide itemId, or name. Names are checked against the pantry before any semantic search, so a line added a moment ago is found: an exact name (case, accents and extra spaces ignored), then the same words in singular or plural, then a single pantry line with the same food name (word order, prep words). A semantic match is applied only at or above the cook threshold (${STOCK_NAME_MATCH_THRESHOLD}), only when its name agrees with yours ('milk' can be 'Whole milk'; 'rice' is never 'Rice vinegar'; 'butter' is never 'Peanut butter'), and only when no other agreeing match scores within ${STOCK_NAME_SCORE_GAP}; anything else returns candidates (highest score first) with a reason and does not change quantity. For absolute set (including 0), use update_cargo_item. For bulk add, use preview_inventory_import.`,
 			inputSchema: z.object({
 				itemId: UuidSchema.optional(),
 				name: z
@@ -329,10 +344,12 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 									unit: row.unit,
 									matchScore: 1,
 								})),
+								reason: "same_name",
 								note: stockNameDisambiguationNote(
 									a.name,
-									"close_scores",
+									"same_name",
 									"retry adjust_cargo_item with that itemId",
+									local.rows.length,
 								),
 							});
 						}
@@ -363,7 +380,7 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 							const query = a.name;
 							const decision = decideStockNameMatch(
 								matches,
-								ADJUST_NAME_SCORE_GAP,
+								STOCK_NAME_SCORE_GAP,
 								floors.ingredient,
 								(id) => {
 									const candidate =
@@ -397,20 +414,25 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 										(match) => [match.itemId, match.score] as const,
 									),
 								);
-								return ok("adjust_cargo_item", {
-									adjusted: false,
-									requiresDisambiguation: true,
-									candidates: rows.map((row) => ({
+								const candidates = sortByScoreDesc(
+									rows.map((row) => ({
 										id: row.id,
 										name: row.name,
 										quantity: row.quantity,
 										unit: row.unit,
-										matchScore: scoreById.get(row.id) ?? 0,
+										score: scoreById.get(row.id) ?? 0,
 									})),
+								).map(({ score, ...row }) => ({ ...row, matchScore: score }));
+								return ok("adjust_cargo_item", {
+									adjusted: false,
+									requiresDisambiguation: true,
+									candidates,
+									reason: decision.reason,
 									note: stockNameDisambiguationNote(
 										a.name,
 										decision.reason,
 										"retry adjust_cargo_item with that itemId",
+										candidates.length,
 									),
 								});
 							}

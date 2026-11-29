@@ -864,11 +864,13 @@ export const TOOL_CASES: ToolCase[] = [
 		maxBytes: 3_000,
 		check: (data) => {
 			const item = record(data);
-			expect(warningCodes(item)).toEqual(["per_serving_equals_stock"]);
+			// Chef 1.12.0 item 8: typed per-100 g values on a kg item, so the
+			// server itself set perServing to the whole jar. That is not a
+			// mistake to flag, and the reply says perServing is the package.
+			expect(warningCodes(item)).toEqual([]);
 			expect(record(record(item.nutrition).perServing).energyKcal).toBe(5880);
-			// Gap 6: the reply says what perServing covers (one 1 kg jar here).
 			expect(record(item.nutrition).serving).toMatchObject({
-				basis: "one_unit",
+				basis: "package_total",
 				grams: 1000,
 			});
 			// "butter" and "peanut butter" above did not touch the jar.
@@ -926,18 +928,20 @@ export const TOOL_CASES: ToolCase[] = [
 		maxBytes: 4_000,
 		check: (data, ctx) => {
 			const matches = record(data).matches as Row[];
+			// Chef 1.12.0 item 2: a line whose name holds every query word and
+			// agrees comes before semantic hits, even a higher-scoring one.
 			expect(matches.map((row) => row.id)).toEqual([
-				ctx.ids.cargoButterId,
 				ctx.ids.cargoPeanutButterId,
+				ctx.ids.cargoButterId,
 			]);
 			expect(matches[0]).toMatchObject({
+				cookMatch: true,
+				reason: "contained_name",
+			});
+			expect(matches[1]).toMatchObject({
 				matchScore: 0.96,
 				cookMatch: false,
 				reason: "name_disagrees",
-			});
-			expect(matches[1]).toMatchObject({
-				cookMatch: true,
-				reason: "semantic_match",
 			});
 		},
 	},

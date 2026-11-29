@@ -261,7 +261,7 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "set_nutrition_goal",
 			description:
-				"Set the caller's daily nutrition goal (any of energy, macros, fibre; at least one) using operationKey. Store only numbers the person states; never suggest or calculate a target. Not medical advice.",
+				"Set the caller's daily nutrition goal (any of energy, macros, fibre; at least one) using operationKey. Store only numbers the person states. Do not suggest, calculate, or invent a target. Not medical advice.",
 			inputSchema: z.object({
 				dailyEnergyKcal: z
 					.number()

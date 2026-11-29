@@ -259,7 +259,7 @@ Anything else changes nothing and returns `requiresDisambiguation: true`, `candi
 | `per100g_energy_too_high` | Cargo: more than 900 kcal per 100 g (pure fat is about 884–900). |
 | `per100g_macros_over_100g` | Cargo: protein + fat + carbs add up to more than 100 g per 100 g. |
 | `per100g_energy_macro_mismatch` | Cargo: kcal per 100 g is far from 4/4/9 kcal per gram of protein, carbs and fat (outside 0.6–1.5× and more than 60 kcal apart). Skipped when all three macros are 0, which older rows use for "unknown". |
-| `per_serving_equals_stock` | Cargo: per-serving energy equals the whole stock (500 g or more), so the serving is probably the pack. |
+| `per_serving_equals_stock` | Cargo: per-serving energy equals the whole stock (500 g or more), so the serving is probably the pack. Not raised for per-100 g values the person typed, where the server itself sets `perServing` to the stock (`serving.basis: package_total`). |
 | `low_confidence` | Cargo (add reply): USDA found only a medium-confidence match, so the item was saved **without** nutrition. The message names the USDA food. Fix with `search_foods` → `set_nutrition_match`, or send nutrition per 100 g. |
 | `no_nutrition` | Cargo (add reply): no usable USDA match (none, or one missing a core macro; a missing macro is unknown, never 0). Saved without nutrition. |
 | `high_kcal_entry` | Intake: more than 1500 kcal per serving in one entry. |

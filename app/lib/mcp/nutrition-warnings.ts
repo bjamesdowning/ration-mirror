@@ -22,7 +22,8 @@ export type NutritionWarningCode =
 	| "per100g_macros_over_100g"
 	| "per100g_energy_macro_mismatch"
 	| "low_confidence"
-	| "no_nutrition";
+	| "no_nutrition"
+	| "nutrition_pending";
 
 export type NutritionWarning = { code: NutritionWarningCode; message: string };
 
@@ -602,7 +603,11 @@ export type CargoNutritionOutcomeInput =
 			matchQuality: string | null;
 			description: string | null;
 	  }
-	| { status: "no_nutrition"; description: string | null };
+	| { status: "no_nutrition"; description: string | null }
+	| { status: "pending"; at?: number };
+
+/** A pending lookup older than this is reported as not finished (F1/F2). */
+export const NUTRITION_PENDING_STALE_MS = 120_000;
 
 /**
  * Warnings for a Cargo item saved without nutrition after USDA auto-resolve.
@@ -611,8 +616,27 @@ export type CargoNutritionOutcomeInput =
  */
 export function cargoMissingNutritionWarnings(
 	outcome: CargoNutritionOutcomeInput | null | undefined,
+	now: number = Date.now(),
 ): NutritionWarning[] {
 	if (!outcome || outcome.status === "matched") return [];
+	if (outcome.status === "pending") {
+		const stale =
+			typeof outcome.at === "number" &&
+			now - outcome.at > NUTRITION_PENDING_STALE_MS;
+		return [
+			stale
+				? {
+						code: "no_nutrition",
+						message:
+							"No nutrition attached: the USDA lookup for this line did not finish. Call search_foods to look for a match and set_nutrition_match to attach it, or send nutrition per 100 g from the label.",
+					}
+				: {
+						code: "nutrition_pending",
+						message:
+							"Nutrition is being looked up in the background. Read the item again with get_cargo_item in a few seconds; it then has nutrition or a no_nutrition / low_confidence warning.",
+					},
+		];
+	}
 	if (outcome.status === "low_confidence") {
 		const candidate = outcome.description
 			? ` The closest USDA food is "${outcome.description}" (${outcome.matchQuality ?? "medium"} match).`

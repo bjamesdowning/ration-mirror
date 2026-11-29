@@ -53,6 +53,7 @@ import {
 	resolveAgentSurface,
 } from "../agent-flag-context";
 import type { McpToolContext } from "../auth";
+import { cargoMissingNutritionHints } from "../cargo-nutrition-hints.server";
 import {
 	decodeCursor,
 	decodeInventoryCursor,
@@ -569,6 +570,10 @@ export function createReadToolDefs(env: McpToolsEnv) {
 					env.DB,
 					items.map((c) => c.id),
 				);
+				// Chef 1.12.1 F2: why a line has no nutrition, as the dock said.
+				const missingHints = includeNutrition
+					? await cargoMissingNutritionHints(env, ctx.organizationId, items)
+					: new Map();
 				const mapped = items.map((c) => ({
 					id: c.id,
 					name: c.name,
@@ -582,7 +587,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 								nutrition: c.nutrition,
 								...withNutritionWarnings(cargoNutritionWarnings(c)),
 							}
-						: {}),
+						: (missingHints.get(c.id) ?? {})),
 				}));
 				return ok("list_inventory", mapped, {
 					meta: {
@@ -642,7 +647,11 @@ export function createReadToolDefs(env: McpToolsEnv) {
 								nutrition: agentCargoNutrition(item.nutrition, item),
 								...withNutritionWarnings(cargoNutritionWarnings(item)),
 							}
-						: {}),
+						: ((
+								await cargoMissingNutritionHints(env, ctx.organizationId, [
+									item,
+								])
+							).get(item.id) ?? {})),
 				});
 			},
 		}),

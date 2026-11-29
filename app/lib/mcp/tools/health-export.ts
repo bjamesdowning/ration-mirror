@@ -23,7 +23,7 @@ const disabled = (tool: string) =>
 	featureDisabled(
 		tool,
 		"Apple Health export is unavailable.",
-		"Enable nutrition-health-export. The parent nutrition-fast-log must also be on. iOS below 1.6.0 stays disabled. This does not depend on a plan.",
+		"Apple Health export is not on for this account yet. It does not depend on a plan.",
 	);
 
 function principal(ctx: McpToolContext) {
@@ -49,7 +49,7 @@ export function createHealthExportToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_health_export_status",
 			description:
-				"Read the Apple Health export switch. Status is off, needs_device_permission, denied, or on. The phone writes HealthKit. This read has no plan check and does not return crew_required or upgrade_required. Requires nutrition-health-export and nutrition-fast-log. iOS below 1.6.0 stays disabled.",
+				"The caller's Apple Health export switch: off, needs_device_permission, denied, or on. The iPhone writes the samples.",
 			inputSchema: z.object({}),
 			scopes: ["mcp:nutrition:read"],
 			rateLimitCategory: "mcp_list",
@@ -73,7 +73,7 @@ export function createHealthExportToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_health_export_preview",
 			description:
-				"Preview the Fuel logs the signed-in person could export. One sample per nutrient per food. No daily total. AI estimates export marked as estimates; logs with missing or implausible numbers are kept out. Does not write HealthKit. Requires intake consent. No plan check.",
+				"Preview the Fuel entries the caller could export to Apple Health: one sample per nutrient per food, estimates marked, entries with missing or odd numbers left out. Writes nothing.",
 			inputSchema: z.object({
 				cursor: z
 					.object({
@@ -112,7 +112,7 @@ export function createHealthExportToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "set_health_export",
 			description:
-				"Turn the Apple Health export preference on or off for the signed-in person. Pass confirm:true. The phone writes HealthKit after the system permission sheet. This tool does not write HealthKit and does not check a plan. Turning it off does not delete samples. Requires nutrition-health-export.",
+				"Turn the caller's Apple Health export on or off. Pass confirm:true. The iPhone writes samples after its permission sheet; turning off deletes nothing.",
 			inputSchema: z.object({
 				enabled: z.boolean(),
 				deviceStatus: z
@@ -149,7 +149,7 @@ export function createHealthExportToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "clear_health_export",
 			description:
-				"Ask the device to delete dietary samples this app wrote for the signed-in person. Pass confirm:true. Does not delete samples from another app. Does not write HealthKit. Turning the switch off is separate and does not delete samples by itself.",
+				"Ask the person's iPhone to delete the Apple Health samples Ration wrote for them. Pass confirm:true. Turning export off is separate.",
 			inputSchema: z.object({ confirm: z.boolean() }),
 			scopes: ["mcp:nutrition:write"],
 			rateLimitCategory: "mcp_write",

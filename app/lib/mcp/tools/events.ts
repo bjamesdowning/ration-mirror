@@ -25,7 +25,7 @@ export function createKitchenEventToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_kitchen_events",
 			description:
-				"Return a filterable Flight Recorder timeline of kitchen activity (cooks, docks, expiries, jettisons). Use for questions like 'what did I cook last month?' or 'what expired in March?'. Paginate with cursor from the previous response.",
+				"Flight Recorder timeline (cooks, docks, expiries, jettisons), filterable and cursor-paginated. Use for 'what did I cook last month?'.",
 			inputSchema: z.object({
 				types: z
 					.array(eventTypeEnum)
@@ -98,7 +98,7 @@ export function createKitchenEventToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_kitchen_stats",
 			description:
-				"Return windowed Flight Recorder aggregates: counts by event type, top cooked meals, and totals for cooked / docked / expired / jettisoned.",
+				"Flight Recorder totals for a window: counts by event type, top cooked Meals, and cooked, docked, expired and jettisoned totals.",
 			inputSchema: z.object({
 				window: statsWindowSchema
 					.optional()

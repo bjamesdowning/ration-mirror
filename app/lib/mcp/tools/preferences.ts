@@ -30,7 +30,7 @@ export function createPreferencesToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_user_preferences",
 			description:
-				"Return the calling user's allergens, expirationAlertDays, theme, manifest defaults, and other settings stored in user.settings.",
+				"The caller's allergens, expirationAlertDays, theme, Manifest defaults and other settings.",
 			inputSchema: z.object({}),
 			scopes: ["mcp:read"],
 			rateLimitCategory: "mcp_list",
@@ -43,7 +43,7 @@ export function createPreferencesToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "update_user_preferences",
 			description:
-				"Patch the calling user's settings (allergens, expirationAlertDays, theme, manifestSettings). Only provided fields are updated.",
+				"Update the caller's settings (allergens, expirationAlertDays, theme, manifestSettings). Only given fields change.",
 			inputSchema: z.object({
 				allergens: z.array(z.enum(ALLERGEN_SLUGS)).optional(),
 				expirationAlertDays: z.number().int().min(0).max(365).optional(),

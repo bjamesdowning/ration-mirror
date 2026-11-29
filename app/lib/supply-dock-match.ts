@@ -15,14 +15,24 @@
  *    (mass with mass, volume with volume, count with count). A fuzzy hit
  *    never converts litres to grams through an ingredient density.
  *
- * Anything else becomes a new Cargo line. Web, iOS, MCP and Copilot all dock
+ * 4. `contained_name` — no vectors needed (Chef 1.12.0 item 2): every word
+ *    of the Supply Item's name is in exactly one Cargo line's name, in the
+ *    same domain and unit family, and `stockNamesAgree` passes. "milk" docks
+ *    into "Whole milk"; "rice" never docks into "Rice vinegar". Two or more
+ *    such lines is ambiguous and falls through to the vector tier.
+ *
+ * Anything else becomes a new Cargo line (`matchedBy: null` in replies). Web, iOS, MCP and Copilot all dock
  * through `completeSupplyList` → `dockSupplyItems`, so they share these rules.
  */
 
 import { stockNamesAgree } from "./mcp/name-match";
 import { getUnitMultiplier, toSupportedUnit } from "./units";
 
-export type DockMatchedBy = "linked_item" | "exact_name" | "similar_name";
+export type DockMatchedBy =
+	| "linked_item"
+	| "exact_name"
+	| "contained_name"
+	| "similar_name";
 
 export type DockFuzzyRefusal = "name_disagrees" | "unit_family";
 
@@ -56,4 +66,25 @@ export function convertDockQuantitySameFamily(
 	);
 	if (multiplier === null) return null;
 	return quantity * multiplier;
+}
+
+/**
+ * The single Cargo line whose name contains every word of the incoming name
+ * (same domain, same unit family, names agree), or null when none or more
+ * than one qualify. Pure lexical tier that runs before any vector search.
+ */
+export function findDockContainedMatch<
+	T extends { name: string; unit: string; domain?: string | null },
+>(
+	incoming: { name: string; unit: string; domain?: string | null },
+	rows: readonly T[],
+): T | null {
+	let found: T | null = null;
+	for (const row of rows) {
+		if ((row.domain ?? "food") !== (incoming.domain ?? "food")) continue;
+		if (refuseDockFuzzyMerge(incoming, row) !== null) continue;
+		if (found) return null;
+		found = row;
+	}
+	return found;
 }

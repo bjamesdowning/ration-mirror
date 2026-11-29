@@ -45,6 +45,7 @@ vi.mock("~/lib/feature-flags/flags.server", () => ({
 }));
 
 import { dockSupplyItems } from "~/lib/cargo.server";
+import { isFeatureEnabled } from "~/lib/feature-flags/flags.server";
 
 const ORG = "org-dock";
 
@@ -232,8 +233,11 @@ describe("dockSupplyItems merge rules (#9)", () => {
 	});
 
 	it("merges an agreeing fuzzy hit in the same unit family and reports mergedInto", async () => {
+		// Two lines contain "milk", so the lexical tier is ambiguous and the
+		// vector hit decides.
 		await seedCargo([
 			{ id: "milk-l", name: "Whole milk", quantity: 1, unit: "l" },
+			{ id: "skim-l", name: "Skimmed milk", quantity: 1, unit: "l" },
 		]);
 		vectorHit("Milk", "milk-l", "Whole milk");
 
@@ -243,6 +247,7 @@ describe("dockSupplyItems merge rules (#9)", () => {
 
 		expect(result.updated).toBe(1);
 		expect(cargoRows()).toEqual([
+			{ id: "skim-l", name: "Skimmed milk", quantity: 1, unit: "l" },
 			{ id: "milk-l", name: "Whole milk", quantity: 1.5, unit: "l" },
 		]);
 		expect(result.items).toEqual([
@@ -318,5 +323,129 @@ describe("dockSupplyItems merge rules (#9)", () => {
 			matchedBy: "exact_name",
 		});
 		expect(cargoRows()[0]?.quantity).toBe(12);
+	});
+
+	it("docks 'QA120 milk' into 'QA120 Whole milk' with no vector hit at all (Chef 1.12.0 item 2)", async () => {
+		await seedCargo([
+			{ id: "whole", name: "QA120 Whole milk", quantity: 1, unit: "l" },
+		]);
+
+		const result = await dockSupplyItems(envFor(), ORG, [
+			supplyRow({ name: "QA120 milk", quantity: 1, unit: "l" }),
+		]);
+
+		expect(result.created).toBe(0);
+		expect(cargoRows()).toEqual([
+			{ id: "whole", name: "QA120 Whole milk", quantity: 2, unit: "l" },
+		]);
+		expect(result.items[0]).toMatchObject({
+			mergedInto: { id: "whole", name: "QA120 Whole milk" },
+			matchedBy: "contained_name",
+		});
+		expect(findSimilarCargoBatch).not.toHaveBeenCalled();
+	});
+
+	it("skips a vector hit for a deleted Cargo line and uses the next live one (Chef 1.12.0 item 2)", async () => {
+		await seedCargo([
+			{ id: "whole", name: "Whole milk", quantity: 1, unit: "l" },
+			{ id: "skim", name: "Skimmed milk", quantity: 1, unit: "l" },
+		]);
+		findSimilarCargoBatch.mockResolvedValue(
+			new Map([
+				[
+					"Milk",
+					[
+						{ itemId: "deleted-line", itemName: "Milk", score: 0.99 },
+						{ itemId: "whole", itemName: "Whole milk", score: 0.9 },
+					],
+				],
+			]),
+		);
+
+		const result = await dockSupplyItems(envFor(), ORG, [
+			supplyRow({ name: "Milk", quantity: 1, unit: "l" }),
+		]);
+
+		expect(result.items[0]).toMatchObject({
+			status: "merged",
+			mergedInto: { id: "whole", name: "Whole milk" },
+			matchedBy: "similar_name",
+		});
+		expect(findSimilarCargoBatch).toHaveBeenCalledWith(
+			expect.anything(),
+			ORG,
+			["Milk"],
+			expect.objectContaining({ topK: 5 }),
+		);
+	});
+
+	it("keeps 'rice' as a new line next to 'Rice vinegar' when no plain rice is stocked (Chef 1.12.0 item 3)", async () => {
+		await seedCargo([
+			{ id: "vinegar", name: "Rice vinegar", quantity: 500, unit: "g" },
+		]);
+		vectorHit("Rice", "vinegar", "Rice vinegar", 0.95);
+
+		const result = await dockSupplyItems(envFor(), ORG, [
+			supplyRow({ name: "Rice", quantity: 1, unit: "kg" }),
+		]);
+
+		expect(result.created).toBe(1);
+		expect(cargoRows().find((r) => r.id === "vinegar")?.quantity).toBe(500);
+		expect(result.items[0]).toMatchObject({
+			status: "created",
+			matchedBy: null,
+		});
+	});
+
+	it("reports matchedBy: null on created lines (Chef 1.12.0 item 4)", async () => {
+		const result = await dockSupplyItems(envFor(), ORG, [
+			supplyRow({ name: "Saffron", quantity: 1, unit: "g" }),
+		]);
+
+		expect(result.items).toHaveLength(1);
+		expect(result.items[0]).toHaveProperty("matchedBy", null);
+		expect(Object.keys(result.items[0] ?? {})).toContain("matchedBy");
+	});
+
+	it("rescales typed whole-stock nutrition to the merged quantity (Chef 1.12.0 item 1)", async () => {
+		vi.mocked(isFeatureEnabled).mockImplementation(
+			async (_env, flag) => flag === "nutrition-engine",
+		);
+		try {
+			await seedCargo([
+				{ id: "oats", name: "Rolled oats", quantity: 500, unit: "g" },
+			]);
+			raw.prepare("update cargo set nutrition = ? where id = 'oats'").run(
+				JSON.stringify({
+					source: "user_override",
+					per100g: { energyKcal: 380, proteinG: 13, fatG: 7, carbG: 60 },
+					perServing: {
+						energyKcal: 1900,
+						proteinG: 65,
+						fatG: 35,
+						carbG: 300,
+					},
+				}),
+			);
+
+			await dockSupplyItems(envFor(), ORG, [
+				supplyRow({
+					name: "Oats",
+					quantity: 500,
+					unit: "g",
+					sourceCargoId: "oats",
+				}),
+			]);
+
+			const row = raw
+				.prepare("select quantity, nutrition from cargo where id = 'oats'")
+				.get() as { quantity: number; nutrition: string };
+			expect(row.quantity).toBe(1000);
+			const nutrition = JSON.parse(row.nutrition);
+			expect(nutrition.per100g.energyKcal).toBe(380);
+			expect(nutrition.perServing.energyKcal).toBe(3800);
+		} finally {
+			vi.mocked(isFeatureEnabled).mockResolvedValue(false);
+		}
 	});
 });

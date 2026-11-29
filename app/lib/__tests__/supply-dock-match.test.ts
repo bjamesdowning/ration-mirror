@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	convertDockQuantitySameFamily,
 	dockUnitsSameFamily,
+	findDockContainedMatch,
 	refuseDockFuzzyMerge,
 } from "~/lib/supply-dock-match";
 
@@ -77,5 +78,52 @@ describe("dock unit family", () => {
 		expect(convertDockQuantitySameFamily(500, "ml", "l")).toBeCloseTo(0.5);
 		expect(convertDockQuantitySameFamily(1, "kg", "g")).toBe(1000);
 		expect(convertDockQuantitySameFamily(1, "l", "g")).toBeNull();
+	});
+});
+
+describe("findDockContainedMatch (Chef 1.12.0 items 2 and 3)", () => {
+	const whole = {
+		id: "w",
+		name: "QA120 Whole milk",
+		unit: "l",
+		domain: "food",
+	};
+	const oat = { id: "o", name: "QA120 Oat milk", unit: "l", domain: "food" };
+	const vinegar = { id: "v", name: "Rice vinegar", unit: "ml", domain: "food" };
+
+	it("finds the one Cargo line that holds every Supply word", () => {
+		expect(
+			findDockContainedMatch({ name: "QA120 milk", unit: "l" }, [whole, oat]),
+		).toBe(whole);
+	});
+
+	it("never matches across unit families or domains", () => {
+		expect(
+			findDockContainedMatch({ name: "QA120 milk", unit: "g" }, [whole]),
+		).toBeNull();
+		expect(
+			findDockContainedMatch(
+				{ name: "QA120 milk", unit: "l", domain: "household" },
+				[whole],
+			),
+		).toBeNull();
+	});
+
+	it("keeps rice apart from Rice vinegar", () => {
+		expect(
+			findDockContainedMatch({ name: "rice", unit: "ml" }, [vinegar]),
+		).toBeNull();
+	});
+
+	it("returns null when two lines qualify", () => {
+		const skim = {
+			id: "s",
+			name: "QA120 Skimmed milk",
+			unit: "l",
+			domain: "food",
+		};
+		expect(
+			findDockContainedMatch({ name: "QA120 milk", unit: "ml" }, [whole, skim]),
+		).toBeNull();
 	});
 });

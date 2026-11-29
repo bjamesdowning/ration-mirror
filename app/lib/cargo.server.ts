@@ -37,7 +37,12 @@ import {
 	buildSupplyDockedEvent,
 } from "./kitchen-events.server";
 import { log } from "./logging.server";
-import { normalizeForCargoDedup, vectorHitDisagreesOnCut } from "./matching";
+import {
+	normalizeForCargoDedup,
+	normalizeForMatch,
+	vectorHitDisagreesOnCut,
+} from "./matching";
+import { pruneUserMatchDecisions } from "./nutrition/match-ledger.server";
 import {
 	areIngredientUnitsCompatible,
 	convertForIngredient,
@@ -114,8 +119,13 @@ import { bumpReadinessCacheVersions } from "./readiness-cache.server";
 import {
 	convertDockQuantitySameFamily,
 	type DockMatchedBy,
+	findDockContainedMatch,
 	refuseDockFuzzyMerge,
 } from "./supply-dock-match";
+
+/** Vector hits fetched per docked name; ghosts of deleted lines are skipped. */
+const DOCK_VECTOR_TOP_K = 5;
+
 import { dedupeTagSlugs, type TagRecord, uniqueTagSlugs } from "./tags";
 import { getTagsForCargoIds, resolveTagIds, setCargoTags } from "./tags.server";
 
@@ -419,6 +429,37 @@ export async function findCargoByExactName(
 		)
 		.limit(1);
 	return item ?? null;
+}
+
+/**
+ * Cargo rows whose name contains the query's longest word (case-insensitive),
+ * for the lexical tier of search_ingredients (Chef 1.12.0 item 2). Callers
+ * filter with `stockNamesAgree`; this only narrows the scan.
+ */
+export async function findCargoNameContainsCandidates(
+	db: D1Database,
+	organizationId: string,
+	query: string,
+	limit = 25,
+) {
+	const words = query
+		.toLowerCase()
+		.split(/[^\p{L}\p{N}]+/u)
+		.filter((word) => word.length >= 2);
+	const longest = words.sort((a, b) => b.length - a.length)[0];
+	if (!longest) return [];
+	const pattern = `%${longest.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+	const d1 = drizzle(db);
+	return d1
+		.select()
+		.from(cargo)
+		.where(
+			and(
+				eq(cargo.organizationId, organizationId),
+				sql`lower(${cargo.name}) LIKE ${pattern} ESCAPE '\\'`,
+			),
+		)
+		.limit(limit);
 }
 
 /**
@@ -821,6 +862,33 @@ export async function ingestCargoItems(
 			}
 		}
 
+		if (options?.dockMatching) {
+			// Chef 1.12.0 item 2: a lexical tier that needs no vectors, so a
+			// missing or stale embedding cannot turn "milk" into a new line
+			// next to "Whole milk".
+			const contained = findDockContainedMatch(it, existingCargo);
+			const converted = contained
+				? convertDockQuantitySameFamily(it.quantity, it.unit, contained.unit)
+				: null;
+			if (contained && converted !== null) {
+				resolved[i] = {
+					action: "merge",
+					targetId: contained.id,
+					convertedQty: converted,
+					matchedBy: "contained_name",
+				};
+				const cur = quantityByCargoId.get(contained.id) ?? contained.quantity;
+				quantityByCargoId.set(
+					contained.id,
+					normalizeCargoQuantity(
+						cur + converted,
+						contained.unit as SupportedUnit,
+					),
+				);
+				continue;
+			}
+		}
+
 		if (options?.skipVectorPhase) {
 			resolved[i] = { action: "create" };
 			continue;
@@ -857,7 +925,10 @@ export async function ingestCargoItems(
 			organizationId,
 			uniqueNames,
 			{
-				topK: 1,
+				// Chef 1.12.0 item 2: Vectorize can still return deleted Cargo
+				// lines (deletes are asynchronous). With topK 1 such a ghost hid
+				// the live line, so fetch a few and use the best live one.
+				topK: DOCK_VECTOR_TOP_K,
 				threshold: SIMILARITY_THRESHOLDS.CARGO_MERGE,
 				floor: "merge",
 			},
@@ -866,7 +937,7 @@ export async function ingestCargoItems(
 		for (const idx of toVectorResolve) {
 			const it = items[idx];
 			const similar = similarityMap.get(it.name);
-			const best = similar?.[0];
+			const best = similar?.find((hit) => cargoById.has(hit.itemId));
 			let handled = false;
 			if (best && !vectorHitDisagreesOnCut(it.name, best.itemName)) {
 				const target = cargoById.get(best.itemId);
@@ -1081,6 +1152,25 @@ export async function ingestCargoItems(
 			) {
 				const snap = mergeNutritionByTargetId.get(r.targetId);
 				if (snap) mergeNutrition = snap;
+			} else if (
+				nutritionEngineOn &&
+				(target.nutrition as NutritionSnapshot | null)?.source ===
+					"user_override" &&
+				newQty !== target.quantity
+			) {
+				// Chef 1.12.0 item 1: typed values describe the whole stock, so
+				// the snapshot follows the merged quantity (same rule as
+				// update_cargo_item). USDA household servings are not scaled.
+				mergeNutrition = scaleCargoNutritionToPackage(
+					target.nutrition as NutritionSnapshot,
+					newQty,
+					target.unit as SupportedUnit,
+					target.name,
+					{
+						previousQuantity: target.quantity,
+						previousUnit: target.unit as SupportedUnit,
+					},
+				);
 			}
 			if (!mergedTargetIds.has(r.targetId)) {
 				mergedTargetIds.add(r.targetId);
@@ -1706,10 +1796,46 @@ export async function jettisonItem(
 	// biome-ignore lint/suspicious/noExplicitAny: Drizzle batch types are complex
 	await d1.batch(stmts as [any, ...any[]]);
 
-	deleteCargoVectors(env, [itemId]).catch((err) =>
+	// Awaited (Chef 1.12.0 item 2): a fire-and-forget delete can be dropped
+	// when the request ends, leaving a ghost vector that outranks live lines.
+	await deleteCargoVectors(env, [itemId]).catch((err) =>
 		log.error("[Vector] delete failed:", err),
 	);
+	if (existing) {
+		await pruneMatchDecisionsAfterDelete(env, d1, organizationId, [
+			existing.name,
+		]);
+	}
 	await bumpReadinessCacheVersions(env.RATION_KV, organizationId);
+}
+
+/**
+ * Chef 1.12.0 item 11: a set_nutrition_match pick is kept while some Cargo
+ * line in the kitchen still has that name, and dropped with the last one.
+ * Best effort: a failure here never fails the delete.
+ */
+async function pruneMatchDecisionsAfterDelete(
+	env: Env,
+	d1: ReturnType<typeof drizzle>,
+	organizationId: string,
+	deletedNames: readonly string[],
+): Promise<void> {
+	try {
+		const names = deletedNames.map(normalizeForMatch).filter(Boolean);
+		if (names.length === 0) return;
+		const remaining = await d1
+			.select({ name: cargo.name })
+			.from(cargo)
+			.where(eq(cargo.organizationId, organizationId));
+		await pruneUserMatchDecisions(
+			env,
+			organizationId,
+			names,
+			new Set(remaining.map((row) => normalizeForMatch(row.name))),
+		);
+	} catch (error) {
+		log.error("[Nutrition] pruning match picks failed:", error);
+	}
 }
 
 /**
@@ -2312,10 +2438,18 @@ export interface DockedCargoItem {
 	status: "merged" | "created";
 	/** Present when the item was added to an existing Cargo line. */
 	mergedInto?: { id: string; name: string };
-	/** Which dock rule picked `mergedInto`. */
-	matchedBy?: DockMatchedBy;
+	/**
+	 * Which dock rule picked `mergedInto`; always present, `null` when the
+	 * item became a new Cargo line (Chef 1.12.0 item 4).
+	 */
+	matchedBy: DockMatchedBy | null;
 	/** Present when the item became a new Cargo line. */
 	created?: { id: string; name: string };
+	/**
+	 * New Cargo lines only (Chef 1.12.0 item 10): what USDA auto-resolve did
+	 * for the line. Missing when nutrition is off for the caller.
+	 */
+	nutritionOutcome?: CargoNutritionOutcome;
 }
 
 /** Per-item dock summary from ingest results, in Supply Item order. */
@@ -2333,7 +2467,7 @@ export function summarizeDockedItems(
 				unit: it.unit,
 				status: "merged",
 				mergedInto: { id: r.mergedInto.id, name: r.mergedInto.name },
-				...(r.matchedBy ? { matchedBy: r.matchedBy } : {}),
+				matchedBy: r.matchedBy ?? null,
 			});
 		} else if (r?.status === "created" && r.item) {
 			out.push({
@@ -2341,7 +2475,9 @@ export function summarizeDockedItems(
 				quantity: it.quantity,
 				unit: it.unit,
 				status: "created",
+				matchedBy: null,
 				created: { id: r.item.id, name: r.item.name },
+				...(r.nutritionOutcome ? { nutritionOutcome: r.nutritionOutcome } : {}),
 			});
 		}
 	});

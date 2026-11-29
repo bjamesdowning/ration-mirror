@@ -8,7 +8,9 @@ import { createSqliteD1 } from "~/test/helpers/sqlite-d1";
 vi.mock("~/lib/feature-flags/flags.server", () => ({
 	isFeatureEnabled: vi.fn(async () => true),
 }));
-const schedule = vi.fn(async () => ({ mode: "async" as const }));
+const schedule = vi.fn(async (..._args: unknown[]) => ({
+	mode: "async" as const,
+}));
 vi.mock("../recompute-outbox.server", () => ({
 	scheduleMealNutritionRecompute: (...args: unknown[]) => schedule(...args),
 }));

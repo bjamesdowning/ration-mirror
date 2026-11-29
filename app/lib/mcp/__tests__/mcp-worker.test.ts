@@ -31,6 +31,7 @@ vi.mock("@modelcontextprotocol/sdk/server/mcp.js", () => ({
 		tool = vi.fn();
 		resource = vi.fn();
 		prompt = vi.fn();
+		validateToolInput = vi.fn();
 	},
 }));
 

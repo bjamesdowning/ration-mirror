@@ -22,3 +22,15 @@ export const MCP_DISCOVER_CAPABILITIES = {
 	resources: { listChanged: true },
 	prompts: { listChanged: true },
 };
+
+/**
+ * Cache hints for 2026-07-28 results (`ttlMs` / `cacheScope`). 2025-era
+ * replies never carry them. tools/list depends on the caller's flags, so it
+ * is private and short; server/discover holds no user data.
+ */
+export const MCP_CACHE_HINTS = {
+	"tools/list": { ttlMs: 300_000, cacheScope: "private" },
+	"resources/list": { ttlMs: 3_600_000, cacheScope: "private" },
+	"resources/read": { ttlMs: 3_600_000, cacheScope: "private" },
+	"server/discover": { ttlMs: 3_600_000, cacheScope: "public" },
+} as const;

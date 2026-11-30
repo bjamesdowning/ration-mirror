@@ -6,10 +6,13 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { MCP_SERVER_VERSION } from "~/lib/version";
 import { createMockEnv } from "~/test/helpers/mock-env";
-import { MCP_DISCOVER_CAPABILITIES } from "../constants";
+import { MCP_CACHE_HINTS, MCP_DISCOVER_CAPABILITIES } from "../constants";
 
 const authenticateMcp = vi.fn();
+/** The confirm tool's handler: records the arguments it ran with. */
+const wipeRan = vi.fn();
 
 vi.mock("~/lib/mcp/auth", () => ({
 	authenticateMcp,
@@ -32,8 +35,31 @@ vi.mock("~/lib/mcp/tools", async () => {
 	const { finalizeMcpToolSurface, trackMcpTool } = await import(
 		"../tool-surface"
 	);
+	const { defineSharedTool, registerSharedMcpTool } = await import(
+		"../tool-runtime"
+	);
+	const { ok } = await import("../envelope");
+	const wipeNote = defineSharedTool({
+		name: "wipe_note",
+		description: "Wipe a note for good. Destructive: pass confirm:true.",
+		inputSchema: z.object({ note: z.string(), confirm: z.boolean() }),
+		scopes: ["mcp:read"],
+		rateLimitCategory: "mcp_list",
+		audit: false,
+		destructiveHint: true,
+		handler: async (_ctx, args) => {
+			if (!args.confirm) {
+				const { err } = await import("../envelope");
+				return err("wipe_note", "invalid_input", "Pass confirm:true.", {
+					details: { field: "confirm" },
+				});
+			}
+			wipeRan(args);
+			return ok("wipe_note", { wiped: args.note });
+		},
+	});
 	return {
-		registerTools: async (server: McpServer) => {
+		registerTools: async (server: McpServer, env: unknown) => {
 			registerResourcesAndPrompts(server);
 			const tool = server.registerTool(
 				"echo_note",
@@ -48,6 +74,7 @@ vi.mock("~/lib/mcp/tools", async () => {
 				}),
 			);
 			trackMcpTool(server, "echo_note", tool);
+			registerSharedMcpTool(server, env as never, wipeNote);
 			await finalizeMcpToolSurface(server);
 		},
 	};
@@ -129,6 +156,7 @@ function result(reply: Reply): Record<string, unknown> {
 }
 
 beforeEach(() => {
+	wipeRan.mockReset();
 	authenticateMcp.mockReset();
 	authenticateMcp.mockImplementation(
 		async (_env: unknown, request: Request) => {
@@ -194,7 +222,7 @@ describe("2025-era clients (stateless legacy lane)", () => {
 		expect(list.status).toBe(200);
 		expect(
 			(result(list).tools as Array<{ name: string }>).map((t) => t.name),
-		).toEqual(["echo_note"]);
+		).toEqual(["echo_note", "wipe_note"]);
 		expect(result(list)).not.toHaveProperty("resultType");
 		expect(result(list)).not.toHaveProperty("ttlMs");
 
@@ -242,6 +270,27 @@ describe("2025-era clients (stateless legacy lane)", () => {
 		});
 		expect(reply.status).toBe(401);
 		expect(reply.headers.get("WWW-Authenticate")).toContain("Bearer");
+	});
+
+	it("confirm tools never get a form: no confirm:true is invalid_input", async () => {
+		const reply = await send(
+			{
+				jsonrpc: "2.0",
+				id: 6,
+				method: "tools/call",
+				params: { name: "wipe_note", arguments: { note: "a" } },
+			},
+			legacy,
+		);
+		expect(reply.status).toBe(200);
+		const call = result(reply);
+		expect(call).not.toHaveProperty("resultType");
+		expect(call).not.toHaveProperty("_meta");
+		expect(call.isError).toBe(true);
+		expect(
+			(call.structuredContent as { error: { code: string } }).error.code,
+		).toBe("invalid_input");
+		expect(wipeRan).not.toHaveBeenCalled();
 	});
 });
 
@@ -332,7 +381,7 @@ describe("2026-07-28 clients (modern lane)", () => {
 		expect(result(list).resultType).toBe("complete");
 		expect(
 			(result(list).tools as Array<{ name: string }>).map((t) => t.name),
-		).toEqual(["echo_note"]);
+		).toEqual(["echo_note", "wipe_note"]);
 
 		const call = await send(
 			{
@@ -350,6 +399,170 @@ describe("2026-07-28 clients (modern lane)", () => {
 		expect(call.status).toBe(200);
 		expect(result(call).resultType).toBe("complete");
 		expect(result(call).content).toEqual([{ type: "text", text: "note: hey" }]);
+	});
+
+	const callWipe = (
+		args: Record<string, unknown>,
+		capabilities: Record<string, unknown>,
+		inputResponses?: Record<string, unknown>,
+	) =>
+		send(
+			{
+				jsonrpc: "2.0",
+				id: 20,
+				method: "tools/call",
+				params: {
+					name: "wipe_note",
+					arguments: args,
+					_meta: envelope(capabilities),
+					...(inputResponses ? { inputResponses } : {}),
+				},
+			},
+			{ ...AUTH, ...modern("tools/call", "wipe_note") },
+		);
+	const FORM = { elicitation: { form: {} } };
+
+	it("cache hints: tools/list, resources and discover", async () => {
+		const hint = (r: Record<string, unknown>) => ({
+			ttlMs: r.ttlMs,
+			cacheScope: r.cacheScope,
+		});
+		const list = await send(
+			{
+				jsonrpc: "2.0",
+				id: 16,
+				method: "tools/list",
+				params: { _meta: envelope() },
+			},
+			{ ...AUTH, ...modern("tools/list") },
+		);
+		expect(hint(result(list))).toEqual(MCP_CACHE_HINTS["tools/list"]);
+		expect(MCP_CACHE_HINTS["tools/list"]).toEqual({
+			ttlMs: 300_000,
+			cacheScope: "private",
+		});
+		const resources = await send(
+			{
+				jsonrpc: "2.0",
+				id: 17,
+				method: "resources/list",
+				params: { _meta: envelope() },
+			},
+			{ ...AUTH, ...modern("resources/list") },
+		);
+		expect(hint(result(resources))).toEqual({
+			ttlMs: 3_600_000,
+			cacheScope: "private",
+		});
+		const read = await send(
+			{
+				jsonrpc: "2.0",
+				id: 18,
+				method: "resources/read",
+				params: { uri: "ration://guide", _meta: envelope() },
+			},
+			{ ...AUTH, ...modern("resources/read", "ration://guide") },
+		);
+		expect(hint(result(read))).toEqual({
+			ttlMs: 3_600_000,
+			cacheScope: "private",
+		});
+		const discover = await send(
+			{
+				jsonrpc: "2.0",
+				id: 19,
+				method: "server/discover",
+				params: { _meta: envelope() },
+			},
+			modern("server/discover"),
+		);
+		expect(hint(result(discover))).toEqual({
+			ttlMs: 3_600_000,
+			cacheScope: "public",
+		});
+		const call = await callWipe({ note: "a", confirm: true }, {});
+		expect(result(call)).not.toHaveProperty("ttlMs");
+	});
+
+	it("tools/call carries the lean serverInfo _meta", async () => {
+		const call = result(await callWipe({ note: "a", confirm: true }, {}));
+		expect(call.resultType).toBe("complete");
+		expect(call._meta).toEqual({
+			"io.modelcontextprotocol/serverInfo": {
+				name: "Ration MCP",
+				version: MCP_SERVER_VERSION,
+			},
+		});
+	});
+
+	it("confirm tool without elicitation: invalid_input as before", async () => {
+		const call = result(await callWipe({ note: "a" }, {}));
+		expect(call.resultType).toBe("complete");
+		expect(
+			(call.structuredContent as { error: { code: string } }).error.code,
+		).toBe("invalid_input");
+		expect(wipeRan).not.toHaveBeenCalled();
+	});
+
+	it("confirm tool with form elicitation asks, then runs on accept", async () => {
+		const ask = result(await callWipe({ note: "a" }, FORM));
+		expect(ask.resultType).toBe("input_required");
+		const form = (
+			ask.inputRequests as Record<
+				string,
+				{ method: string; params: Record<string, unknown> }
+			>
+		).confirm;
+		expect(form.method).toBe("elicitation/create");
+		expect(form.params.mode).toBe("form");
+		expect(form.params.requestedSchema).toMatchObject({
+			required: ["confirm"],
+		});
+		expect(wipeRan).not.toHaveBeenCalled();
+
+		const accepted = result(
+			await callWipe({ note: "a" }, FORM, {
+				confirm: { action: "accept", content: { confirm: true } },
+			}),
+		);
+		expect(accepted.resultType).toBe("complete");
+		expect(accepted.isError).toBe(false);
+		expect(wipeRan).toHaveBeenCalledWith({ note: "a", confirm: true });
+	});
+
+	it("an empty elicitation capability means form mode", async () => {
+		const ask = result(await callWipe({ note: "a" }, { elicitation: {} }));
+		expect(ask.resultType).toBe("input_required");
+		const urlOnly = result(
+			await callWipe({ note: "a" }, { elicitation: { url: {} } }),
+		);
+		expect(urlOnly.resultType).toBe("complete");
+	});
+
+	it("decline, cancel or an unticked box changes nothing", async () => {
+		for (const response of [
+			{ action: "decline" },
+			{ action: "cancel" },
+			{ action: "accept", content: { confirm: false } },
+		]) {
+			const call = result(
+				await callWipe({ note: "a" }, FORM, { confirm: response }),
+			);
+			expect(call.resultType).toBe("complete");
+			const envelopeBody = call.structuredContent as {
+				error: { code: string };
+				outcome: string;
+			};
+			expect(envelopeBody.error.code).toBe("consent_required");
+			expect(envelopeBody.outcome).toBe("no_effect");
+		}
+		expect(wipeRan).not.toHaveBeenCalled();
+	});
+
+	it("confirm:true skips the form", async () => {
+		const call = result(await callWipe({ note: "a", confirm: true }, FORM));
+		expect(call.resultType).toBe("complete");
+		expect(wipeRan).toHaveBeenCalledTimes(1);
 	});
 
 	it("CORS preflight allows the 2026 routing headers", async () => {

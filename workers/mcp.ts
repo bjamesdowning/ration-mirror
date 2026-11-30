@@ -13,10 +13,14 @@ import {
 } from "../app/lib/agent-readiness";
 import type { McpToolContext } from "../app/lib/mcp/auth";
 import { authenticateMcp, MCP_AUTH_ERRORS } from "../app/lib/mcp/auth";
-import { MCP_DISCOVER_CAPABILITIES } from "../app/lib/mcp/constants";
+import {
+	MCP_CACHE_HINTS,
+	MCP_DISCOVER_CAPABILITIES,
+} from "../app/lib/mcp/constants";
 import {
 	MCP_SERVER_DISPLAY,
 	MCP_SERVER_INSTRUCTIONS,
+	MCP_SERVER_NAME,
 } from "../app/lib/mcp/guide";
 import { registerTools } from "../app/lib/mcp/tools";
 import { anonymousToolsListFingerprint } from "../app/lib/mcp/tools-fingerprint";
@@ -85,15 +89,19 @@ function assertCompatibleMcpServer(server: unknown): void {
 }
 
 const SERVER_INFO = {
-	name: "Ration MCP",
+	name: MCP_SERVER_NAME,
 	version: MCP_SERVER_VERSION,
 	...MCP_SERVER_DISPLAY,
 };
 
+/** Same instructions and 2026-07-28 cache hints for both servers. */
+const SERVER_OPTIONS = {
+	instructions: MCP_SERVER_INSTRUCTIONS,
+	cacheHints: MCP_CACHE_HINTS,
+};
+
 async function createServer(env: Cloudflare.Env & { __mcp: McpToolContext }) {
-	const server = new McpServer(SERVER_INFO, {
-		instructions: MCP_SERVER_INSTRUCTIONS,
-	});
+	const server = new McpServer(SERVER_INFO, SERVER_OPTIONS);
 
 	assertCompatibleMcpServer(server);
 	await registerTools(server, env);
@@ -103,9 +111,7 @@ async function createServer(env: Cloudflare.Env & { __mcp: McpToolContext }) {
 
 /** Answers `server/discover` only: no tools, resources or prompts. */
 function createDiscoverServer(): McpServer {
-	const server = new McpServer(SERVER_INFO, {
-		instructions: MCP_SERVER_INSTRUCTIONS,
-	});
+	const server = new McpServer(SERVER_INFO, SERVER_OPTIONS);
 	server.server.registerCapabilities(MCP_DISCOVER_CAPABILITIES);
 	return server;
 }

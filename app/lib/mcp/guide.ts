@@ -52,6 +52,9 @@ export const MCP_GUIDE_MARKDOWN = `# Ration MCP guide
 - Nothing here is medical advice.
 `;
 
+/** `serverInfo.name`, on every protocol era. */
+export const MCP_SERVER_NAME = "Ration MCP";
+
 /**
  * Display details for `initialize.serverInfo` (#21), matching
  * mcp-registry/server.json. Tools carry titles, not icons, to keep tools/list

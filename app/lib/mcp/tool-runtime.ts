@@ -4,6 +4,14 @@ import { buildClaimRecoveryPaths } from "../agent/claim.constants";
 import { checkRateLimit } from "../rate-limiter.server";
 import { auditMcpWrite } from "./audit";
 import type { McpToolContext } from "./auth";
+import {
+	canElicitConfirm,
+	confirmAnswer,
+	confirmFormResult,
+	isModernCall,
+	type McpCallView,
+	withLeanServerInfo,
+} from "./confirm-elicitation";
 import { MCP_TOOL_TIMEOUT_MS } from "./constants";
 import {
 	err,
@@ -414,6 +422,20 @@ function withOptionalConfirm(definition: SharedToolDefinition): z.ZodObject {
 	});
 }
 
+/** True when the caller's credential has the tool's scopes. */
+function hasScopes(
+	ctx: McpToolContext,
+	scopes: SharedToolDefinition["scopes"],
+): boolean {
+	try {
+		requireScope(ctx, scopes);
+		return true;
+	} catch (e) {
+		if (e instanceof McpScopeError) return false;
+		throw e;
+	}
+}
+
 /** Register one shared definition with the MCP transport adapter. */
 export function registerSharedMcpTool(
 	server: McpServer,
@@ -469,10 +491,49 @@ export function registerSharedMcpTool(
 		(definition.rateLimitCategory === "mcp_list" ||
 			definition.rateLimitCategory === "mcp_search" ||
 			definition.rateLimitCategory === "mcp_delegated_read");
+	const title = mcpToolTitle(definition.name);
+	// #22b: tools with their own `confirm` argument (not the optional one
+	// added above) can ask the person on a 2026-07-28 client that declared
+	// form elicitation.
+	const asksToConfirm = "confirm" in definition.inputSchema.shape;
+	const call = async (args: Record<string, unknown>, view: McpCallView) => {
+		if (
+			asksToConfirm &&
+			args?.confirm !== true &&
+			canElicitConfirm(view) &&
+			hasScopes(env.__mcp, definition.scopes)
+		) {
+			const answer = confirmAnswer(view);
+			if (answer === "none") {
+				return confirmFormResult(
+					title ?? definition.name,
+					definition.description,
+				);
+			}
+			if (answer === "declined") {
+				return toolReply(
+					definition.name,
+					err(
+						definition.name,
+						"consent_required",
+						"The person declined, so nothing was changed.",
+						{
+							details: { field: "confirm", elicitation: "declined" },
+							recoveryHint:
+								"Tell the person nothing changed. Only try again if they ask.",
+							outcome: "no_effect",
+						},
+					),
+				);
+			}
+			return handler(env, { ...args, confirm: true });
+		}
+		return handler(env, args);
+	};
 	const registered = server.registerTool(
 		definition.name,
 		{
-			title: mcpToolTitle(definition.name),
+			title,
 			description: definition.description,
 			// A raw shape, as with SDK 1.x: the SDK wraps it in a plain
 			// z.object, and that is the object tools/list describes.
@@ -487,7 +548,11 @@ export function registerSharedMcpTool(
 				openWorldHint: false,
 			},
 		},
-		async (args) => handler(env, args),
+		async (args, request) => {
+			const view = request as unknown as McpCallView;
+			const reply = await call(args as Record<string, unknown>, view);
+			return isModernCall(view) ? withLeanServerInfo(reply) : reply;
+		},
 	);
 	// Test doubles return nothing from registerTool.
 	if (!registered) return;

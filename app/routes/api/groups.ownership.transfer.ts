@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { data } from "react-router";
 import * as schema from "~/db/schema";
+import { deleteMembershipApiKeys } from "~/lib/api-key-revoke.server";
 import { requireActiveGroup } from "~/lib/auth.server";
 import {
 	assertCanOwnAnotherGroup,
@@ -113,6 +114,8 @@ export async function action({ request, context }: Route.ActionArgs) {
 						eq(schema.member.organizationId, groupId),
 					),
 				),
+			// #2: the former owner is now a member, who cannot hold API keys.
+			deleteMembershipApiKeys(db, actorMembership.userId, groupId),
 		]);
 
 		await invalidateTierCache(context.cloudflare.env, groupId);

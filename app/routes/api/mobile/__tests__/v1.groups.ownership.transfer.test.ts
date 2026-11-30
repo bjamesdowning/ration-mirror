@@ -40,6 +40,7 @@ vi.mock("drizzle-orm/d1", () => ({
 		update: () => ({
 			set: () => ({ where: () => ({}) }),
 		}),
+		delete: () => ({ where: () => ({}) }),
 	}),
 }));
 

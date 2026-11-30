@@ -6,6 +6,7 @@ import { data } from "react-router";
 import { apiKey as apiKeyTable } from "../db/schema";
 import { slideClaimTokenExpiry } from "./agent/claim-slide.server";
 import { AGENT_API_KEY_SCOPES } from "./agent/scopes";
+import { hasOrgMembership } from "./org-membership.server";
 import { touchUserLastActive } from "./user-activity.server";
 
 export { AGENT_API_KEY_SCOPES };
@@ -66,6 +67,10 @@ export interface ApiKeyRecord {
 /**
  * Verify raw API key and return record if valid.
  * Updates last_used_at on success.
+ *
+ * A key works only while its creator is still a member of the key's kitchen
+ * (#2). Keys left over from before this check (removed or departed members)
+ * stop working here without any data repair; lastUsedAt is not touched.
  */
 export async function verifyApiKey(
 	db: D1Database,
@@ -87,6 +92,10 @@ export async function verifyApiKey(
 
 	const hash = await hashApiKey(rawKey);
 	if (!secureCompare(hash, row.keyHash)) return null;
+
+	if (!(await hasOrgMembership(db, row.userId, row.organizationId))) {
+		return null;
+	}
 
 	// Fire-and-forget: update lastUsedAt after the response is returned.
 	// This eliminates a blocking D1 write from every API request's critical path.

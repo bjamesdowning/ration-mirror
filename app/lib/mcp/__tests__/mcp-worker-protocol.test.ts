@@ -1,0 +1,366 @@
+/**
+ * The MCP worker end to end through the real SDK v2 handler (#22): 2025-era
+ * clients keep today's stateless behaviour, 2026-07-28 clients get the modern
+ * path, and only a modern `server/discover` is answered without credentials.
+ */
+import type { McpServer } from "@modelcontextprotocol/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { createMockEnv } from "~/test/helpers/mock-env";
+import { MCP_DISCOVER_CAPABILITIES } from "../constants";
+
+const authenticateMcp = vi.fn();
+
+vi.mock("~/lib/mcp/auth", () => ({
+	authenticateMcp,
+	MCP_AUTH_ERRORS: new Set([
+		"Missing credentials - provide OAuth Bearer token or API key",
+		"Invalid API key",
+	]),
+}));
+
+vi.mock("~/lib/rate-limiter.server", () => ({
+	checkRateLimit: vi.fn(async () => ({ allowed: true })),
+}));
+
+vi.mock("~/lib/oauth-telemetry.server", () => ({
+	logMcpOAuthVerifyFailure: vi.fn(),
+}));
+
+vi.mock("~/lib/mcp/tools", async () => {
+	const { registerResourcesAndPrompts } = await import("../resources");
+	const { finalizeMcpToolSurface, trackMcpTool } = await import(
+		"../tool-surface"
+	);
+	return {
+		registerTools: async (server: McpServer) => {
+			registerResourcesAndPrompts(server);
+			const tool = server.registerTool(
+				"echo_note",
+				{
+					title: "Echo note",
+					description: "Echo a note.",
+					inputSchema: { note: z.string() },
+					annotations: { readOnlyHint: true },
+				},
+				async ({ note }) => ({
+					content: [{ type: "text" as const, text: `note: ${note}` }],
+				}),
+			);
+			trackMcpTool(server, "echo_note", tool);
+			await finalizeMcpToolSurface(server);
+		},
+	};
+});
+
+const mcpWorker = await import("../../../../workers/mcp");
+
+const MODERN = "2026-07-28";
+const LEGACY = "2025-06-18";
+const URL_MCP = "https://mcp.ration.mayutic.com/mcp";
+
+function env() {
+	return {
+		...createMockEnv(),
+		BETTER_AUTH_URL: "https://ration.mayutic.com",
+		MCP_OAUTH_ENABLED: "true",
+	} as unknown as Cloudflare.Env;
+}
+
+const ctx = {
+	waitUntil: () => undefined,
+	passThroughOnException: () => undefined,
+	props: {},
+} as unknown as ExecutionContext;
+
+function envelope(capabilities: Record<string, unknown> = {}) {
+	return {
+		"io.modelcontextprotocol/protocolVersion": MODERN,
+		"io.modelcontextprotocol/clientCapabilities": capabilities,
+		"io.modelcontextprotocol/clientInfo": { name: "modern", version: "1" },
+	};
+}
+
+type Reply = {
+	status: number;
+	headers: Headers;
+	body: Record<string, unknown> | null;
+	raw: string;
+};
+
+async function send(
+	body: unknown,
+	headers: Record<string, string> = {},
+	method = "POST",
+): Promise<Reply> {
+	const response = await mcpWorker.default.fetch(
+		new Request(URL_MCP, {
+			method,
+			headers: {
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+				...headers,
+			},
+			body: method === "POST" ? JSON.stringify(body) : undefined,
+		}),
+		env(),
+		ctx,
+	);
+	const raw = await response.text();
+	const data = raw.match(/^data: (.*)$/m)?.[1] ?? raw;
+	let parsed: Record<string, unknown> | null = null;
+	try {
+		parsed = JSON.parse(data);
+	} catch {
+		parsed = null;
+	}
+	return {
+		status: response.status,
+		headers: response.headers,
+		body: parsed,
+		raw,
+	};
+}
+
+const AUTH = { Authorization: "Bearer rtn_live_protocoltest" };
+
+function result(reply: Reply): Record<string, unknown> {
+	return (reply.body?.result ?? {}) as Record<string, unknown>;
+}
+
+beforeEach(() => {
+	authenticateMcp.mockReset();
+	authenticateMcp.mockImplementation(
+		async (_env: unknown, request: Request) => {
+			if (!request.headers.get("Authorization")) {
+				throw new Error(
+					"Missing credentials - provide OAuth Bearer token or API key",
+				);
+			}
+			return {
+				organizationId: "org-1",
+				userId: "user-1",
+				apiKeyId: "key-1",
+				keyName: "Test",
+				keyPrefix: "rtn_test",
+				scopes: ["mcp:read"],
+				authMethod: "api_key",
+			};
+		},
+	);
+});
+
+describe("2025-era clients (stateless legacy lane)", () => {
+	const legacy = { ...AUTH, "MCP-Protocol-Version": LEGACY };
+
+	it("initialize returns today's result with no session id", async () => {
+		const reply = await send(
+			{
+				jsonrpc: "2.0",
+				id: 1,
+				method: "initialize",
+				params: {
+					protocolVersion: LEGACY,
+					capabilities: {},
+					clientInfo: { name: "old", version: "1" },
+				},
+			},
+			AUTH,
+		);
+		expect(reply.status).toBe(200);
+		expect(reply.headers.get("mcp-session-id")).toBeNull();
+		expect(reply.headers.get("Link")).toBeTruthy();
+		const init = result(reply);
+		expect(init.protocolVersion).toBe(LEGACY);
+		expect(init.serverInfo).toMatchObject({ name: "Ration MCP" });
+		expect(init.capabilities).toEqual(MCP_DISCOVER_CAPABILITIES);
+		expect(typeof init.instructions).toBe("string");
+		expect(init).not.toHaveProperty("resultType");
+	});
+
+	it("notifications/initialized is accepted", async () => {
+		const reply = await send(
+			{ jsonrpc: "2.0", method: "notifications/initialized" },
+			legacy,
+		);
+		expect(reply.status).toBe(202);
+	});
+
+	it("tools/list and tools/call keep the 2025 shape (no resultType, no cache hints)", async () => {
+		const list = await send(
+			{ jsonrpc: "2.0", id: 2, method: "tools/list" },
+			{ ...legacy, "mcp-session-id": "stale-session-from-an-old-deploy" },
+		);
+		expect(list.status).toBe(200);
+		expect(
+			(result(list).tools as Array<{ name: string }>).map((t) => t.name),
+		).toEqual(["echo_note"]);
+		expect(result(list)).not.toHaveProperty("resultType");
+		expect(result(list)).not.toHaveProperty("ttlMs");
+
+		const call = await send(
+			{
+				jsonrpc: "2.0",
+				id: 3,
+				method: "tools/call",
+				params: { name: "echo_note", arguments: { note: "hi" } },
+			},
+			legacy,
+		);
+		expect(call.status).toBe(200);
+		expect(result(call).content).toEqual([{ type: "text", text: "note: hi" }]);
+		expect(result(call)).not.toHaveProperty("resultType");
+	});
+
+	it("accepts browser Origins (claude.ai, chatgpt.com)", async () => {
+		for (const origin of ["https://claude.ai", "https://chatgpt.com"]) {
+			const reply = await send(
+				{ jsonrpc: "2.0", id: 4, method: "tools/list" },
+				{ ...legacy, Origin: origin },
+			);
+			expect(reply.status).toBe(200);
+		}
+	});
+
+	it("GET and DELETE answer 405", async () => {
+		expect((await send(null, AUTH, "GET")).status).toBe(405);
+		expect(
+			(await send(null, { ...AUTH, "mcp-session-id": "x" }, "DELETE")).status,
+		).toBe(405);
+	});
+
+	it("still needs credentials", async () => {
+		const reply = await send({
+			jsonrpc: "2.0",
+			id: 5,
+			method: "initialize",
+			params: {
+				protocolVersion: LEGACY,
+				capabilities: {},
+				clientInfo: { name: "old", version: "1" },
+			},
+		});
+		expect(reply.status).toBe(401);
+		expect(reply.headers.get("WWW-Authenticate")).toContain("Bearer");
+	});
+});
+
+describe("2026-07-28 clients (modern lane)", () => {
+	const modern = (method: string, name?: string) => ({
+		"MCP-Protocol-Version": MODERN,
+		"Mcp-Method": method,
+		...(name ? { "Mcp-Name": name } : {}),
+	});
+
+	it("server/discover works without credentials and lists no tools", async () => {
+		const reply = await send(
+			{
+				jsonrpc: "2.0",
+				id: 10,
+				method: "server/discover",
+				params: { _meta: envelope() },
+			},
+			modern("server/discover"),
+		);
+		expect(reply.status).toBe(200);
+		expect(authenticateMcp).not.toHaveBeenCalled();
+		const discover = result(reply);
+		expect(discover.supportedVersions).toContain(MODERN);
+		expect(discover.capabilities).toEqual(MCP_DISCOVER_CAPABILITIES);
+		expect(discover.resultType).toBe("complete");
+		expect(reply.raw).not.toContain("echo_note");
+		expect(
+			(discover._meta as Record<string, { name: string }>)[
+				"io.modelcontextprotocol/serverInfo"
+			].name,
+		).toBe("Ration MCP");
+	});
+
+	it("a batched or envelope-less discover needs credentials", async () => {
+		const batched = await send(
+			[
+				{
+					jsonrpc: "2.0",
+					id: 11,
+					method: "server/discover",
+					params: { _meta: envelope() },
+				},
+			],
+			modern("server/discover"),
+		);
+		expect(batched.status).toBe(401);
+		const bare = await send({
+			jsonrpc: "2.0",
+			id: 12,
+			method: "server/discover",
+			params: {},
+		});
+		expect(bare.status).toBe(401);
+		expect(authenticateMcp).toHaveBeenCalledTimes(2);
+	});
+
+	it("every other method needs credentials", async () => {
+		for (const [method, params] of [
+			["tools/list", { _meta: envelope() }],
+			[
+				"tools/call",
+				{ name: "echo_note", arguments: { note: "x" }, _meta: envelope() },
+			],
+			["resources/list", { _meta: envelope() }],
+			["prompts/list", { _meta: envelope() }],
+		] as const) {
+			const reply = await send(
+				{ jsonrpc: "2.0", id: 13, method, params },
+				modern(method, method === "tools/call" ? "echo_note" : undefined),
+			);
+			expect(reply.status, method).toBe(401);
+			expect(reply.headers.get("WWW-Authenticate"), method).toContain("Bearer");
+		}
+	});
+
+	it("signed in: tools/list and tools/call carry resultType", async () => {
+		const list = await send(
+			{
+				jsonrpc: "2.0",
+				id: 14,
+				method: "tools/list",
+				params: { _meta: envelope() },
+			},
+			{ ...AUTH, ...modern("tools/list") },
+		);
+		expect(list.status).toBe(200);
+		expect(result(list).resultType).toBe("complete");
+		expect(
+			(result(list).tools as Array<{ name: string }>).map((t) => t.name),
+		).toEqual(["echo_note"]);
+
+		const call = await send(
+			{
+				jsonrpc: "2.0",
+				id: 15,
+				method: "tools/call",
+				params: {
+					name: "echo_note",
+					arguments: { note: "hey" },
+					_meta: envelope(),
+				},
+			},
+			{ ...AUTH, ...modern("tools/call", "echo_note") },
+		);
+		expect(call.status).toBe(200);
+		expect(result(call).resultType).toBe("complete");
+		expect(result(call).content).toEqual([{ type: "text", text: "note: hey" }]);
+	});
+
+	it("CORS preflight allows the 2026 routing headers", async () => {
+		const response = await mcpWorker.default.fetch(
+			new Request(URL_MCP, { method: "OPTIONS" }),
+			env(),
+			ctx,
+		);
+		const allowed = response.headers.get("Access-Control-Allow-Headers") ?? "";
+		expect(allowed).toContain("Mcp-Method");
+		expect(allowed).toContain("Mcp-Name");
+		expect(allowed).toContain("MCP-Protocol-Version");
+	});
+});

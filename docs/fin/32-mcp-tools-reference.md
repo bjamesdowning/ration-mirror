@@ -13,7 +13,9 @@ All tools are scoped to the **authorized household** (OAuth grant or API key org
 
 ## Confirmations and destructive tools
 
-These six tools always ask for approval in hosts that support it, are marked `destructiveHint: true` in `tools/list`, and refuse to run unless you pass `confirm: true`. Without it they return `invalid_input` and change nothing:
+Since 1.13.1 every destructive tool follows one contract. It is marked `destructiveHint: true` (and `readOnlyHint: false`) in `tools/list`, its description ends with "Destructive: needs confirm:true after the person agrees.", and it refuses to run unless you pass `confirm: true`. Without it the tool changes nothing and returns error code `confirmation_required` with `details.field: "confirm"`, a `recoveryHint` (tell the person what will change, then call again with `confirm: true`) and `outcome: "no_effect"`. Before 1.13.1 this was `invalid_input`. AI apps that support forms (MCP 2026-07-28 elicitation) show a confirm form instead; declining returns `consent_required`.
+
+The main ones:
 
 | Tool | What it changes |
 |------|-----------------|
@@ -24,7 +26,7 @@ These six tools always ask for approval in hosts that support it, are marked `de
 | `commit_manifest_plan` | Writes a multi-entry Manifest plan (and can sync Supply) |
 | `complete_supply_list` | Docks purchased Supply Items into Cargo and removes them from the list. Merges into the linked Cargo item, then the same name, then a similar name only for the same food in the same unit family; otherwise a new Cargo item. Returns `mergedInto {id, name}` per item |
 
-`clear_nutrition_goal` and `clear_manifest_intake` also require `confirm: true` and host approval. Ask Ration (Copilot) passes `confirm: true` only after you tap **Approve**.
+The full set: `apply_inventory_import`, `apply_inventory_remove`, `clear_active_meals`, `clear_health_export`, `clear_manifest_intake`, `clear_nutrition_goal`, `clear_nutrition_match`, `commit_manifest_plan`, `complete_supply_list`, `delete_meal`, `delete_saved_food`, `import_inventory_csv`, `remove_cargo_item`, `remove_meal_plan_entry`, `remove_supply_item`, `save_diary_food_to_kitchen`, `set_health_export` and `void_diary_food`. Ask Ration (Copilot) passes `confirm: true` only after you tap **Approve**; for the preview-then-apply tools (`apply_inventory_import`, `apply_inventory_remove`) and the single-line removals (`remove_meal_plan_entry`, `remove_supply_item`) it binds `confirm: true` itself, because you confirm those in the chat.
 
 ## Rate limit categories
 
@@ -44,7 +46,7 @@ Exact windows may be tuned; if you hit limits, wait for the window to reset. Rat
 |------|-------|---------|
 | `list_inventory` | `mcp:read` | Cursor-paginated cargo list (default 100, max 200). Optional `domain`, `expiresBefore` / `expiresAfter` (UTC YYYY-MM-DD), and `sortBy: expiresAt`. |
 | `get_cargo_item` | `mcp:read` | Fetch one item by id (name, quantity, unit, domain, tags, expiresAt, nutrition when present). |
-| `search_ingredients` | `mcp:read` | Pantry search: an exact pantry name (case-insensitive) always comes first, then semantic hits by meaning (recall 0.60). Each hit includes `matchScore`, `reason` and `cookMatch` (true at ≥ 0.78 when the name agrees). |
+| `search_ingredients` | `mcp:read` | Pantry search: an exact pantry name (case-insensitive) always comes first, then pantry lines whose name contains your words, then semantic hits by meaning (recall 0.60). Each group is ordered by score, and a semantic hit never ranks above a name hit (1.13.1). Each hit includes `matchScore`, `reason` and `cookMatch` (true at ≥ 0.78 when the name agrees). |
 | `get_expiring_items` | `mcp:read` | Pantry lines expiring within N UTC calendar days. Defaults to the user's `expirationAlertDays` when `days` is omitted. |
 | `get_expired_items` | `mcp:read` | Pantry lines whose expiry date is before today (UTC). |
 | `get_kitchen_summary` | `mcp:read` | Single-call kitchen snapshot. Prefer this over `get_context` for status. Manifest `status` is `planned` or `cooked`. `loggedByYou` is caller-only and omitted without nutrition read, `nutrition-manifest`, and intake consent. When `mcp:nutrition:read` is granted, may include caller-only `personalNutritionToday`. |
@@ -90,14 +92,14 @@ Prefer resource `ration://schemas/inventory-import` for the item shape.
 
 | Tool | Scope | Purpose |
 |------|-------|---------|
-| `get_meal_plan` | `mcp:read` | Meal plan entries for a date range. `days` defaults to 7 (inclusive, max 14). Omitted `startDate` is today UTC. `status` is `planned` or `cooked` (`cookedAt` or legacy `consumedAt`). `personalIntake` and `loggedByYou` when nutrition flags, `mcp:nutrition:read`, and intake consent allow; `gramsPerServing` when recipe mass is known. Cooking is not eating. |
+| `get_meal_plan` | `mcp:read` | Meal plan entries for a date range. `days` defaults to 7 (inclusive, max 14). Omitted `startDate` is today UTC. `status` is `planned` or `cooked` (`cookedAt` or legacy `consumedAt`). `personalIntake` and `loggedByYou` when nutrition flags, `mcp:nutrition:read`, and intake consent allow; `gramsPerServing` (recipe mass ÷ the Meal's servings) when known, and `energyKcalPerServing`. Cooking is not eating. |
 | `propose_manifest_plan` | `mcp:read` | Compact week proposal from expiring + match_meals. No writes. |
 | `commit_manifest_plan` | `mcp:manifest:write` | Commit confirmed entries (max 50); optional supply sync. Destructive. Approval required; **requires `confirm: true`**. |
 | `add_meal_plan_entry` | `mcp:manifest:write` | Schedule one meal. |
 | `update_meal_plan_entry` | `mcp:manifest:write` | Patch an unconsumed entry. |
 | `cook_manifest_entries` | `mcp:manifest:write` + `mcp:inventory:write` | Shared Cook: deduct Cargo once and mark Prepared. Requires nutrition-cook-log-split. Never logs intake. |
 | `consume_manifest_entries` | `mcp:manifest:write` + `mcp:inventory:write` | Legacy combined consume. **Refused** when nutrition-cook-log-split is on (`cook_eat_split_required`). Does **not** write personal intake. `logNutrition` and `portions` are ignored. |
-| `remove_meal_plan_entry` | `mcp:manifest:write` | Remove a scheduled entry. |
+| `remove_meal_plan_entry` | `mcp:manifest:write` | Remove a scheduled entry. Destructive; **requires `confirm: true`**. |
 
 ## Nutrition
 
@@ -142,10 +144,10 @@ These personal Macro Tracking tools only appear when the matching nutrition feat
 | `get_supply_list` | `mcp:read` | Live Supply, cursor default 50 max 100 (optional `listId` when the supply list library is enabled). No MCP tool can turn that library on. |
 | `add_supply_item` | `mcp:supply:write` | Add a line to Live Supply. Optional `listId` writes a saved list when the library is enabled. Does not check off or dock. No note or tag fields. |
 | `update_supply_item` | `mcp:supply:write` | Patch a Live Supply line (name, quantity, or unit). No note field. |
-| `remove_supply_item` | `mcp:supply:write` | Remove a line. |
+| `remove_supply_item` | `mcp:supply:write` | Remove a line. Destructive; **requires `confirm: true`**. |
 | `mark_supply_purchased_bulk` | `mcp:supply:write` | Mark one or many lines purchased (max 50). |
 | `sync_supply_from_selected_meals` | `mcp:supply:write` | Rebuild supply from plan + selections. Reports net new, removed, and changed lines. |
-| `complete_supply_list` | `mcp:supply:write` + `mcp:inventory:write` | Dock purchased Live Supply items → Cargo with the dock merge rules (linked item, exact name, then a similar name only for the same food and unit family; else a new line). Reply `items[]` has `mergedInto {id, name}` and `matchedBy`, or `created {id, name}`. Saved lists cannot be docked. Requires **both** scopes. Destructive. Approval required; **requires `confirm: true`**. |
+| `complete_supply_list` | `mcp:supply:write` + `mcp:inventory:write` | Dock purchased Live Supply items → Cargo with the dock merge rules (linked item, exact name, then a similar name only for the same food and unit family; else a new line). Reply `items[]` has `mergedInto {id, name}` and `matchedBy`, or `created {id, name}`. Saved lists cannot be docked. `supplyResyncFailed: true` means the dock went through but Supply was not refreshed: follow its `recoveryHint` (do not dock again; re-read `get_supply_list`). Requires **both** scopes. Destructive. Approval required; **requires `confirm: true`**. |
 | `list_supply_lists` | `mcp:read` | Live, Saved, Template, and Archived lists (when saved lists are enabled for your account). |
 | `create_supply_list` | `mcp:supply:write` | Create a Saved or Template list (when saved lists are enabled). |
 | `duplicate_supply_list` | `mcp:supply:write` | Duplicate a list into an independent copy (when saved lists are enabled). |
@@ -158,7 +160,7 @@ These personal Macro Tracking tools only appear when the matching nutrition feat
 
 | Tool | Scope | Purpose |
 |------|-------|---------|
-| `get_context` | `mcp:read` | Org/key context, slim kitchen tier/credits, capabilities, `versions.toolsList` (tools/list fingerprint: list again when it changes). Prefer `get_kitchen_summary` for full status. |
+| `get_context` | `mcp:read` | Org/key context, slim kitchen tier/credits, capabilities, `versions.toolsList` (a hash of the whole published tools/list and server version, fixed at build time: list again when it changes). Prefer `get_kitchen_summary` for full status. |
 | `get_billing_summary` | `mcp:read` | Tier, credits, renewal, billing links. |
 | `get_user_preferences` | `mcp:read` | Allergens, alert days, theme, units. |
 | `update_user_preferences` | `mcp:preferences:write` | Patch preferences. |

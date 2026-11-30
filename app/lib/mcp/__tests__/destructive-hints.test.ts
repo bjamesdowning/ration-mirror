@@ -60,7 +60,7 @@ describe("MCP destructive annotations", () => {
 			confirm: false,
 		});
 		expect(out?.ok).toBe(false);
-		if (out && !out.ok) expect(out.error.code).toBe("invalid_input");
+		if (out && !out.ok) expect(out.error.code).toBe("confirmation_required");
 	});
 
 	it("commit_manifest_plan refuses without confirm:true", async () => {
@@ -72,13 +72,12 @@ describe("MCP destructive annotations", () => {
 			confirm: false,
 		});
 		expect(out?.ok).toBe(false);
-		if (out && !out.ok) expect(out.error.code).toBe("invalid_input");
+		if (out && !out.ok) expect(out.error.code).toBe("confirmation_required");
 	});
 
-	it("requires confirm in the input schema of both gated tools", () => {
-		for (const name of ["import_inventory_csv", "commit_manifest_plan"]) {
-			const def = defs.find((d) => d.name === name);
-			expect(def?.inputSchema.shape).toHaveProperty("confirm");
+	it("every destructive Copilot tool takes confirm", () => {
+		for (const def of defs.filter((d) => d.destructiveHint)) {
+			expect(def.inputSchema.shape).toHaveProperty("confirm");
 		}
 	});
 

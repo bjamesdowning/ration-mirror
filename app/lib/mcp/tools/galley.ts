@@ -36,19 +36,29 @@ import {
 	readMcpMealNutritionOverride,
 } from "../cargo-nutrition-input";
 import { err, ok } from "../envelope";
-import { agentMealNutrition } from "../nutrition-warnings";
+import {
+	agentMealNutrition,
+	mealNutritionWarnings,
+	withNutritionWarnings,
+} from "../nutrition-warnings";
 import {
 	defineSharedTool,
 	type McpToolsEnv,
 	registerSharedMcpTool,
 } from "../tool-runtime";
 
+/** A stored Meal's nutritionStatus, when the row carries one. */
+function mealNutritionStatus(meal: object): string | null | undefined {
+	const status = (meal as { nutritionStatus?: unknown }).nutritionStatus;
+	return typeof status === "string" ? status : undefined;
+}
+
 export function createGalleyToolDefs(env: McpToolsEnv) {
 	return [
 		defineSharedTool({
 			name: "create_meal",
 			description:
-				"Create a Meal in the Galley from a complete structured Meal (Ingredients, directions, servings). No credits. For a link, read the page or caption yourself and pass the structured Meal; Copilot users should use Galley Import.",
+				"Create a Meal in the Galley from a complete structured Meal (Ingredients, directions, servings). No credits. For a link, read the page or caption yourself and pass the structured Meal; Copilot users should use Galley Import. Confirm any nutritionWarnings with the person.",
 			inputSchema: z.object({
 				meal: McpCreateMealWireSchema,
 			}),
@@ -81,6 +91,17 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 						...(created?.nutrition
 							? { nutrition: agentMealNutrition(created.nutrition) }
 							: {}),
+						// v1.13.1 finding 5: the same warnings get_meal returns.
+						...(created
+							? withNutritionWarnings(
+									mealNutritionWarnings({
+										nutrition: created.nutrition,
+										nutritionStatus: mealNutritionStatus(created),
+										servings: created.servings,
+										ingredients: created.ingredients,
+									}),
+								)
+							: {}),
 					},
 					nameFields.warning ? { warnings: [nameFields.warning] } : undefined,
 				);
@@ -89,7 +110,7 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "update_meal",
 			description:
-				"Update a Galley Meal: pass the complete meal object with id (from get_meal). nutritionOverride sets per-serving values yourself; null returns to totals computed from Ingredients. The reply has nutrition.source: meal_override, computed, or null while computing.",
+				"Update a Galley Meal: pass the complete meal object with id (from get_meal). nutritionOverride sets per-serving values yourself; null returns to totals computed from Ingredients. The reply has nutrition.source: meal_override, computed, or null while computing. Confirm any nutritionWarnings with the person.",
 			inputSchema: z.object({
 				meal: McpUpdateMealWireSchema.extend({
 					nutritionOverride: McpMealNutritionOverrideField.optional().describe(
@@ -203,6 +224,18 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 						...(nutrition || override?.kind === "clear"
 							? { nutrition: nutrition ? agentMealNutrition(nutrition) : null }
 							: {}),
+						// v1.13.1 finding 5: the same warnings get_meal returns.
+						...withNutritionWarnings(
+							mealNutritionWarnings({
+								nutrition,
+								// An override or a fresh recompute is current.
+								nutritionStatus: override
+									? "current"
+									: mealNutritionStatus(updated),
+								servings: updated.servings,
+								ingredients: updated.ingredients,
+							}),
+						),
 					},
 					warnings.length > 0 ? { warnings } : undefined,
 				);
@@ -211,10 +244,9 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "delete_meal",
 			description:
-				"Delete a Meal from the Galley, with its Ingredients, tags and Manifest entries. Destructive: pass confirm:true.",
+				"Delete a Meal from the Galley, with its Ingredients, tags and Manifest entries.",
 			inputSchema: z.object({
 				mealId: UuidSchema,
-				confirm: z.boolean(),
 			}),
 			scopes: ["mcp:galley:write"],
 			rateLimitCategory: "mcp_write",
@@ -222,13 +254,6 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 			needsApproval: true,
 			destructiveHint: true,
 			handler: async (ctx, a) => {
-				if (!a.confirm) {
-					return err(
-						"delete_meal",
-						"invalid_input",
-						"Pass confirm:true to permanently delete this meal.",
-					);
-				}
 				const result = await deleteMeal(env.DB, ctx.organizationId, a.mealId);
 				if (!result.deleted) {
 					return err("delete_meal", "not_found", "Meal not found.");
@@ -303,22 +328,14 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "clear_active_meals",
-			description:
-				"Clear every selected Meal in the Galley. Destructive: pass confirm:true.",
-			inputSchema: z.object({ confirm: z.boolean() }),
+			description: "Clear every selected Meal in the Galley.",
+			inputSchema: z.object({}),
 			scopes: ["mcp:galley:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			needsApproval: true,
 			destructiveHint: true,
-			handler: async (ctx, a) => {
-				if (!a.confirm) {
-					return err(
-						"clear_active_meals",
-						"invalid_input",
-						"Pass confirm:true to clear all active meal selections.",
-					);
-				}
+			handler: async (ctx, _a) => {
 				const result = await clearMealSelections(env.DB, ctx.organizationId);
 				return ok("clear_active_meals", result);
 			},

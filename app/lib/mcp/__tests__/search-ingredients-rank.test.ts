@@ -79,24 +79,58 @@ describe("rankIngredientSearchHits", () => {
 	});
 });
 
-describe("search_ingredients order and naming (carry-over item 6)", () => {
-	it("returns hits highest matchScore first, even across reasons", () => {
-		// "milk" → "Whole milk" is a contained_name hit at 0.89; a vector hit
-		// for "Milk powder" scores 0.93. Before, the contained row came first.
+describe("search_ingredients order and naming (v1.13.1 finding 2)", () => {
+	it("ranks by class first: a contained name beats a higher-scoring vector hit", () => {
+		// Chef's v1.13.0 audit: "milk" put a name_disagrees vector hit at
+		// 0.93 above the contained_name "Whole milk" at 0.89.
 		const out = rankIngredientSearchHits(
 			"milk",
 			null,
 			[
-				{ row: row("powder", "Milk powder"), score: 0.93 },
+				{ row: row("coconut", "Coconut water"), score: 0.93 },
+				{ row: row("fresh", "Fresh milk"), score: 0.92 },
 				{ row: row("whole", "Whole milk"), score: 0.5 },
 			],
 			5,
 			undefined,
 			[row("whole", "Whole milk")],
 		);
-		const scores = out.map((hit) => hit.matchScore);
-		expect(scores).toEqual([...scores].sort((a, b) => b - a));
-		expect(out.map((hit) => hit.id)).toEqual(["powder", "whole"]);
+		expect(out.map((hit) => [hit.id, hit.matchType])).toEqual([
+			["whole", "contained_name"],
+			["coconut", "name_disagrees"],
+			["fresh", "semantic_match"],
+		]);
+	});
+
+	it("puts exact first, then contained names by score, then vector hits by score", () => {
+		const out = rankIngredientSearchHits(
+			"milk",
+			row("exact", "Milk"),
+			[
+				{ row: row("v1", "Milk chocolate"), score: 0.9 },
+				{ row: row("v2", "Milk powder"), score: 0.95 },
+				{ row: row("skim", "Skimmed milk"), score: 0.97 },
+			],
+			10,
+			undefined,
+			[row("whole", "Whole milk"), row("skim", "Skimmed milk")],
+		);
+		const types = out.map((hit) => hit.matchType);
+		expect(types[0]).toBe("exact_name");
+		const contained = out.filter((hit) => hit.matchType === "contained_name");
+		const vector = out.slice(1 + contained.length);
+		expect(
+			types.slice(1, 1 + contained.length).every((t) => t === "contained_name"),
+		).toBe(true);
+		expect(vector.every((hit) => hit.matchType !== "contained_name")).toBe(
+			true,
+		);
+		for (const group of [contained, vector]) {
+			const scores = group.map((hit) => hit.matchScore);
+			expect(scores).toEqual([...scores].sort((x, y) => y - x));
+		}
+		expect(contained.map((hit) => hit.id)).toEqual(["skim", "whole"]);
+		expect(vector.map((hit) => hit.id)).toEqual(["v2", "v1"]);
 	});
 
 	it("still keeps a contained-name row inside topK", () => {

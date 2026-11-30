@@ -914,16 +914,31 @@ export type AgentMealNutritionSource = "computed" | "meal_override";
  * `source: computed | meal_override`, and an attribution built from typed
  * Cargo values says `cargo_user_values`. Stored data is unchanged.
  */
+/**
+ * v1.13.1 finding 7: name the units. `contribution` is what the Ingredient
+ * adds to one serving and `grams` is its mass in the whole recipe, so the
+ * reply says contributionPerServing and gramsInRecipe. Warnings still read
+ * the stored row.
+ */
+function agentAttribution(row: unknown): unknown {
+	if (!isRecord(row)) return row;
+	const { contribution, grams, ...rest } = row;
+	return {
+		...rest,
+		...(rest.source === "user_override" ? { source: "cargo_user_values" } : {}),
+		...(grams !== undefined ? { gramsInRecipe: grams } : {}),
+		...(contribution !== undefined
+			? { contributionPerServing: contribution }
+			: {}),
+	};
+}
+
 export function agentMealNutrition(nutrition: unknown): unknown {
 	if (!isRecord(nutrition)) return nutrition;
 	const source: AgentMealNutritionSource =
 		nutrition.source === "user_override" ? "meal_override" : "computed";
 	const attributions = Array.isArray(nutrition.attributions)
-		? nutrition.attributions.map((row) =>
-				isRecord(row) && row.source === "user_override"
-					? { ...row, source: "cargo_user_values" }
-					: row,
-			)
+		? nutrition.attributions.map(agentAttribution)
 		: nutrition.attributions;
 	return {
 		...nutrition,

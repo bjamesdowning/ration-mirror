@@ -92,6 +92,7 @@ import {
 	type McpToolsEnv,
 	registerSharedMcpTool,
 } from "../tool-runtime";
+import { TOOLS_LIST_HASH } from "../tools-list-hash";
 
 const MAX_PAGE_LIMIT = 200;
 const SUPPLY_LIST_PAGE_DEFAULT = 50;
@@ -352,7 +353,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 					),
 					versions: {
 						mcp: MCP_SERVER_VERSION,
-						toolsList: await currentToolsListFingerprint(env),
+						toolsList: TOOLS_LIST_HASH,
 					},
 					note: "For detailed pantry/manifest/supply status call get_kitchen_summary.",
 					...(nutritionNotes.length > 0 ? { nutritionNotes } : {}),
@@ -361,7 +362,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "search_ingredients",
-			description: `Search Cargo by name: exact name first, then semantic matches (from ${NAME_SEARCH_RECALL_THRESHOLD}). Each hit has matchScore, reason and cookMatch (true at ${STOCK_NAME_MATCH_THRESHOLD} or above with agreeing names; 'rice' is never 'Rice vinegar').`,
+			description: `Search Cargo by name. Hits come in class order: exact_name, contained_name (the name holds every query word), then semantic matches (from ${NAME_SEARCH_RECALL_THRESHOLD}); highest matchScore first within a class. Each hit has matchType, matchScore and cookMatch (true at ${STOCK_NAME_MATCH_THRESHOLD} or above with agreeing names; 'rice' is never 'Rice vinegar'). A semantic matchScore is a raw embedding score that runs high for short names: compare it only within its class.`,
 			inputSchema: z.object({
 				query: z.string().min(1).describe("The ingredient to search for"),
 				topK: z
@@ -789,7 +790,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_meal_plan",
 			description:
-				"The Manifest: scheduled Meals by date and slot for days (defaults to 7, max 14) from startDate (default the kitchen's today, or today UTC without a zone). status is planned or cooked. Cooking is not eating. gramsPerServing (when known) converts plated grams for log_manifest_intake; never invent it. With nutrition read scope and consent, entries include the caller's personalIntake and loggedByYou.",
+				"The Manifest: scheduled Meals by date and slot for days (defaults to 7, max 14) from startDate (default the kitchen's today, or today UTC without a zone). status is planned or cooked. Cooking is not eating. gramsPerServing (the Meal's total mass ÷ its servings, when known) converts plated grams for log_manifest_intake; never invent it. energyKcalPerServing is kcal per one of those servings. With nutrition read scope and consent, entries include the caller's personalIntake and loggedByYou.",
 			inputSchema: z.object({
 				startDate: z
 					.string()
@@ -851,7 +852,10 @@ export function createReadToolDefs(env: McpToolsEnv) {
 						mealId: e.mealId,
 						mealName: e.mealName,
 						servings: e.servingsOverride ?? e.mealServings,
-						gramsPerServing: e.gramsPerServing ?? null,
+						// v1.13.1 finding 6: recipeMassG ÷ the Meal's servings, and
+						// kcal for one of those servings.
+						gramsPerServing: roundOrNull(e.gramsPerServing, 1),
+						energyKcalPerServing: roundOrNull(e.mealEnergyKcalPerServing, 0),
 						notes: e.notes,
 						consumedAt: manifestTimestampIso(e.consumedAt),
 						cookedAt: manifestTimestampIso(e.cookedAt),
@@ -1263,21 +1267,14 @@ export function createReadToolDefs(env: McpToolsEnv) {
 	];
 }
 
-/**
- * Fingerprint of the caller's own tools/list (gap 1). Loaded lazily: the
- * fingerprint module imports the tool registry, which imports this file.
- */
-async function currentToolsListFingerprint(
-	env: McpToolsEnv,
-): Promise<string | null> {
-	try {
-		const { toolsListFingerprintForEnv } = await import("../tools-fingerprint");
-		return await toolsListFingerprintForEnv(
-			env as unknown as Parameters<typeof toolsListFingerprintForEnv>[0],
-		);
-	} catch {
-		return null;
-	}
+/** A finite number rounded to `decimals`, else null. */
+function roundOrNull(
+	value: number | null | undefined,
+	decimals: number,
+): number | null {
+	if (value == null || !Number.isFinite(value)) return null;
+	const factor = 10 ** decimals;
+	return Math.round(value * factor) / factor;
 }
 
 export function registerReadTools(server: McpServer, env: McpToolsEnv): void {

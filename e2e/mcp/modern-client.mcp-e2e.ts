@@ -191,6 +191,22 @@ describe("discovery documents (#24)", () => {
 		expect(JSON.stringify(card)).not.toContain("search_ingredients");
 	});
 
+	it("the older card and get_context carry the same tools/list hash (v1.13.1 finding 1)", async () => {
+		const response = await fetch(
+			new URL("/.well-known/mcp/server-card.json", url),
+		);
+		expect(response.status).toBe(200);
+		const card = (await response.json()) as {
+			toolsList?: { fingerprint?: string };
+		};
+		const client = await modernClient();
+		const context = structured(
+			await client.callTool({ name: "get_context", arguments: {} }),
+		) as { data?: { versions?: { toolsList?: string } } };
+		expect(card.toolsList?.fingerprint).toMatch(/^[0-9a-f]{16}$/);
+		expect(context.data?.versions?.toolsList).toBe(card.toolsList?.fingerprint);
+	});
+
 	it("lists the card in /.well-known/ai-catalog.json", async () => {
 		const response = await fetch(new URL("/.well-known/ai-catalog.json", url));
 		expect(response.status).toBe(200);
@@ -265,6 +281,37 @@ describe("official client pinned to 2026-07-28", () => {
 			ok: false,
 			outcome: "no_effect",
 			error: { code: "consent_required" },
+		});
+	});
+
+	it("a remove tool asks too (v1.13.1 finding 3)", async () => {
+		let asked = 0;
+		const client = await modernClient(() => {
+			asked++;
+			return { action: "decline" };
+		});
+		const result = await client.callTool({
+			name: "remove_supply_item",
+			arguments: { itemId: "e2e10000-0000-4000-8000-000000000092" },
+		});
+		expect(asked).toBe(1);
+		expect(structured(result)).toMatchObject({
+			ok: false,
+			outcome: "no_effect",
+			error: { code: "consent_required" },
+		});
+	});
+
+	it("without form support a destructive tool answers confirmation_required", async () => {
+		const client = await modernClient();
+		const result = await client.callTool({
+			name: "remove_meal_plan_entry",
+			arguments: { entryId: "e2e10000-0000-4000-8000-000000000093" },
+		});
+		expect(structured(result)).toMatchObject({
+			ok: false,
+			outcome: "no_effect",
+			error: { code: "confirmation_required", details: { field: "confirm" } },
 		});
 	});
 

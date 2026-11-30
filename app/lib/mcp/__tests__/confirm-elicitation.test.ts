@@ -1,13 +1,25 @@
 /**
- * #22b: every tool with its own `confirm` argument, across the real registry
- * (all flags on), asks through a form only on a 2026-07-28 call whose client
- * declared form elicitation. Legacy calls and modern calls without the
- * capability answer as before, and `confirm:true` always skips the form.
+ * v1.13.1 finding 3: one confirm contract for every destructive tool.
+ *
+ * The destructive tools are read from the real registry (all flags on and
+ * all flags off), not from a hand list, so a new destructive tool cannot
+ * skip the contract:
+ * - annotations destructiveHint true, readOnlyHint false (also listed);
+ * - the same optional `confirm` argument and the same description sentence;
+ * - without confirm:true: `confirmation_required`, details.field "confirm",
+ *   a recoveryHint, outcome no_effect, and the tool does not run;
+ * - on a 2026-07-28 call whose client declared form elicitation: an
+ *   `input_required` form; decline is `consent_required`, accept runs it.
  */
 import { McpServer } from "@modelcontextprotocol/server";
 import { describe, expect, it, vi } from "vitest";
 import { MCP_SCOPES } from "../scopes";
+import {
+	CONFIRM_ARG_DESCRIPTION,
+	CONFIRM_DESCRIPTION_SENTENCE,
+} from "../tool-runtime";
 import { registerTools } from "../tools";
+import { listToolsForEnv } from "../tools-fingerprint";
 
 vi.mock("~/lib/rate-limiter.server", () => ({
 	checkRateLimit: vi.fn(async () => ({ allowed: true })),
@@ -36,20 +48,29 @@ function view(
 
 const FORM = { elicitation: { form: {} } };
 
-async function registeredCallbacks(): Promise<Map<string, Callback>> {
+type Registered = {
+	cb: Callback;
+	config: {
+		description?: string;
+		inputSchema?: Record<string, { safeParse: (v: unknown) => unknown }>;
+		annotations?: Record<string, unknown>;
+	};
+};
+
+async function registered(flagsOn = true): Promise<Map<string, Registered>> {
 	const server = new McpServer({ name: "confirm-test", version: "0" });
-	const callbacks = new Map<string, Callback>();
+	const tools = new Map<string, Registered>();
 	const original = server.registerTool.bind(server);
 	vi.spyOn(server, "registerTool").mockImplementation(((
 		name: string,
-		config: never,
+		config: Registered["config"],
 		cb: Callback,
 	) => {
-		callbacks.set(name, cb);
-		return original(name, config, cb as never);
+		tools.set(name, { cb, config });
+		return original(name, config as never, cb as never);
 	}) as never);
 	await registerTools(server, {
-		FLAGS: { getBooleanValue: async () => true },
+		FLAGS: { getBooleanValue: async () => flagsOn },
 		RATION_KV: {},
 		__mcp: {
 			organizationId: "org-1",
@@ -59,73 +80,155 @@ async function registeredCallbacks(): Promise<Map<string, Callback>> {
 			authMethod: "api_key",
 		},
 	} as never);
-	return callbacks;
+	return tools;
 }
 
-/** The plan's 14 confirm tools (#29 note, section 3). */
-const CONFIRM_TOOLS = [
-	"clear_active_meals",
-	"clear_health_export",
-	"clear_manifest_intake",
-	"clear_nutrition_goal",
-	"clear_nutrition_match",
-	"commit_manifest_plan",
-	"complete_supply_list",
-	"delete_meal",
-	"delete_saved_food",
-	"import_inventory_csv",
-	"remove_cargo_item",
-	"save_diary_food_to_kitchen",
-	"set_health_export",
-	"void_diary_food",
-];
+function destructiveNames(tools: Map<string, Registered>): string[] {
+	return [...tools]
+		.filter(([, t]) => t.config.annotations?.destructiveHint === true)
+		.map(([name]) => name)
+		.sort();
+}
 
-describe("confirm tools and form elicitation", () => {
-	it("exactly the confirm tools ask on a modern call with form elicitation", async () => {
-		const callbacks = await registeredCallbacks();
-		const asking: string[] = [];
-		for (const [name, cb] of callbacks) {
-			const reply = await cb({}, view(FORM));
-			if (reply.resultType === "input_required") asking.push(name);
+type Body = {
+	error?: {
+		code: string;
+		details?: { field?: string };
+		recoveryHint?: string;
+	};
+	outcome?: string;
+};
+
+const all = await registered(true);
+const DESTRUCTIVE = destructiveNames(all);
+
+describe("destructive tool confirm contract (v1.13.1 finding 3)", () => {
+	it("finds the destructive tools in the registry", () => {
+		// A floor, not the list: the list comes from the registry.
+		for (const name of [
+			"delete_meal",
+			"remove_cargo_item",
+			"remove_meal_plan_entry",
+			"remove_supply_item",
+			"void_diary_food",
+			"clear_active_meals",
+			"apply_inventory_remove",
+		]) {
+			expect(DESTRUCTIVE).toContain(name);
 		}
-		expect(asking.sort()).toEqual(CONFIRM_TOOLS);
 	});
 
-	it.each(CONFIRM_TOOLS)(
-		"%s: no form without the capability, on legacy, or with confirm:true",
+	it("every delete, remove, void or clear tool is destructive", () => {
+		const named = [...all.keys()].filter((n) =>
+			/^(delete|remove|void|clear)_/.test(n),
+		);
+		expect(named.length).toBeGreaterThan(8);
+		expect(named.filter((n) => !DESTRUCTIVE.includes(n))).toEqual([]);
+	});
+
+	it("the flags-off registry follows the same rule", async () => {
+		const off = await registered(false);
+		for (const name of destructiveNames(off)) {
+			expect(DESTRUCTIVE).toContain(name);
+		}
+	});
+
+	it("only destructive tools take confirm or ask with a form", async () => {
+		const asking: string[] = [];
+		const withConfirm: string[] = [];
+		for (const [name, t] of all) {
+			if (t.config.inputSchema && "confirm" in t.config.inputSchema) {
+				withConfirm.push(name);
+			}
+			const reply = await t.cb({}, view(FORM));
+			if (reply.resultType === "input_required") asking.push(name);
+		}
+		expect(asking.sort()).toEqual(DESTRUCTIVE);
+		expect(withConfirm.sort()).toEqual(DESTRUCTIVE);
+	});
+
+	it.each(DESTRUCTIVE)("%s: annotations and wording", (name) => {
+		const { config } = all.get(name) as Registered;
+		expect(config.annotations).toMatchObject({
+			destructiveHint: true,
+			readOnlyHint: false,
+		});
+		expect(config.description?.endsWith(CONFIRM_DESCRIPTION_SENTENCE)).toBe(
+			true,
+		);
+		// Said once, by the shared sentence.
+		expect(config.description?.split("confirm:true").length).toBe(2);
+	});
+
+	it.each([false, true])(
+		"tools/list shows the contract (flags %s)",
+		async (on) => {
+			const listed = (await listToolsForEnv({
+				FLAGS: { getBooleanValue: async () => on },
+				__mcp: {},
+			} as never)) as Array<{
+				name: string;
+				annotations?: Record<string, unknown>;
+				inputSchema: {
+					properties?: Record<string, Record<string, unknown>>;
+					required?: string[];
+				};
+			}>;
+			for (const tool of listed.filter((t) => DESTRUCTIVE.includes(t.name))) {
+				expect(tool.annotations).toMatchObject({
+					destructiveHint: true,
+					readOnlyHint: false,
+				});
+				expect(tool.inputSchema.properties?.confirm).toEqual({
+					type: "boolean",
+					description: CONFIRM_ARG_DESCRIPTION,
+				});
+				expect(tool.inputSchema.required ?? []).not.toContain("confirm");
+			}
+		},
+	);
+
+	it.each(DESTRUCTIVE)(
+		"%s: one needs-confirm reply without confirm:true",
 		async (name) => {
-			const cb = (await registeredCallbacks()).get(name);
-			if (!cb) throw new Error(`${name} is not registered`);
-			for (const call of [
-				view(),
-				view({}),
-				view({ elicitation: { url: {} } }),
-			]) {
-				const reply = await cb({}, call);
+			const { cb } = all.get(name) as Registered;
+			for (const [args, call] of [
+				[{}, view()],
+				[{ confirm: false }, view()],
+				[{}, view({})],
+				[{}, view({ elicitation: { url: {} } })],
+				[{ confirm: false }, view(FORM, { confirm: { action: "decline" } })],
+			] as const) {
+				const reply = await cb({ ...args }, call);
 				expect(reply.resultType).not.toBe("input_required");
 				expect(reply.isError).toBe(true);
+				const body = reply.structuredContent as Body;
+				if (body.error?.code === "consent_required") continue;
+				expect(body.error?.code).toBe("confirmation_required");
+				expect(body.error?.details?.field).toBe("confirm");
+				expect(body.error?.recoveryHint).toContain("confirm:true");
+				expect(body.outcome).toBe("no_effect");
 			}
 			const legacy = await cb({}, view());
 			expect(legacy).not.toHaveProperty("_meta");
 			const confirmed = await cb({ confirm: true }, view(FORM));
 			expect(confirmed.resultType).not.toBe("input_required");
+			expect((confirmed.structuredContent as Body).error?.code).not.toBe(
+				"confirmation_required",
+			);
 		},
 	);
 
-	it.each(CONFIRM_TOOLS)(
-		"%s: decline changes nothing; accept runs the tool",
+	it.each(DESTRUCTIVE)(
+		"%s: form decline changes nothing; accept runs the tool",
 		async (name) => {
-			const cb = (await registeredCallbacks()).get(name);
-			if (!cb) throw new Error(`${name} is not registered`);
+			const { cb } = all.get(name) as Registered;
 			const declined = await cb(
 				{},
 				view(FORM, { confirm: { action: "decline" } }),
 			);
-			const body = declined.structuredContent as {
-				error: { code: string };
-				outcome: string;
-			};
-			expect(body.error.code).toBe("consent_required");
+			const body = declined.structuredContent as Body;
+			expect(body.error?.code).toBe("consent_required");
 			expect(body.outcome).toBe("no_effect");
 
 			const accepted = await cb(
@@ -135,13 +238,11 @@ describe("confirm tools and form elicitation", () => {
 				}),
 			);
 			expect(accepted.resultType).not.toBe("input_required");
-			const acceptedBody = accepted.structuredContent as {
-				error?: { code: string; details?: { field?: string } };
-			};
+			const acceptedBody = accepted.structuredContent as Body;
 			// Accept reaches the tool: whatever it answers, it is not the confirm
 			// refusal or the decline.
 			expect(acceptedBody.error?.code).not.toBe("consent_required");
-			expect(acceptedBody.error?.details?.field).not.toBe("confirm");
+			expect(acceptedBody.error?.code).not.toBe("confirmation_required");
 		},
 	);
 });

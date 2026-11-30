@@ -49,7 +49,7 @@ describe("diary MCP tools", () => {
 			operationKey: "11111111-1111-4111-8111-111111111111",
 		});
 		expect(result.ok).toBe(false);
-		if (!result.ok) expect(result.error.code).toBe("invalid_input");
+		if (!result.ok) expect(result.error.code).toBe("confirmation_required");
 	});
 
 	it("quotes zero credits and does not require a write", async () => {

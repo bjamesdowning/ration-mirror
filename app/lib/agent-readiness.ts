@@ -533,7 +533,7 @@ export function buildAiCatalog(request: Request) {
 export function buildMcpServerCard(
 	request: Request,
 	opts?: {
-		/** `fingerprintToolsList` of the anonymous tools/list (gap 1). */
+		/** TOOLS_LIST_HASH (v1.13.1 finding 1). */
 		toolsListFingerprint?: string | null;
 	},
 ) {
@@ -543,9 +543,9 @@ export function buildMcpServerCard(
 		/**
 		 * The server is stateless, so it cannot push list_changed across a
 		 * deploy. Compare `fingerprint` with get_context versions.toolsList or
-		 * your cached copy; if it changed, call tools/list again. Flag-gated
-		 * tools can make a signed-in person's fingerprint differ: `fingerprint`
-		 * is the list a caller with no features switched on sees.
+		 * your cached copy; if it changed, call tools/list again. It covers the
+		 * list with flags off and with every flag on, and the server version,
+		 * so it is the same for every caller and moves with every release.
 		 */
 		toolsList: {
 			fingerprint: opts?.toolsListFingerprint ?? null,

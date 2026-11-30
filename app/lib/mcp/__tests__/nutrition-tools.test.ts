@@ -449,7 +449,7 @@ describe("createNutritionToolDefs", () => {
 		});
 		expect(denied.ok).toBe(false);
 		if (denied.ok) return;
-		expect(denied.error.code).toBe("invalid_input");
+		expect(denied.error.code).toBe("confirmation_required");
 	});
 
 	it("clears intake when confirm is true", async () => {

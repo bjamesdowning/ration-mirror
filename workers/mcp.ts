@@ -28,7 +28,7 @@ import {
 	MCP_SERVER_NAME,
 } from "../app/lib/mcp/guide";
 import { registerTools } from "../app/lib/mcp/tools";
-import { anonymousToolsListFingerprint } from "../app/lib/mcp/tools-fingerprint";
+import { TOOLS_LIST_HASH } from "../app/lib/mcp/tools-list-hash";
 import {
 	enforceMcpRequestLimits,
 	resolveMcpClientIp,
@@ -220,7 +220,7 @@ export default {
 					return withMcpCors(
 						Response.json(
 							buildMcpServerCard(appOriginRequest(url), {
-								toolsListFingerprint: await anonymousToolsListFingerprint(env),
+								toolsListFingerprint: TOOLS_LIST_HASH,
 							}),
 							{
 								headers: {

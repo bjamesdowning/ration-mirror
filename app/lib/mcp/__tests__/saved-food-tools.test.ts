@@ -32,6 +32,6 @@ describe("saved food MCP tools", () => {
 			savedFoodId: "55555555-5555-4555-8555-555555555555",
 		});
 		expect(result.ok).toBe(false);
-		if (!result.ok) expect(result.error.code).toBe("invalid_input");
+		if (!result.ok) expect(result.error.code).toBe("confirmation_required");
 	});
 });

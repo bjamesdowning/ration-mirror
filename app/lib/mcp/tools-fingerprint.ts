@@ -1,12 +1,18 @@
 /**
- * Fingerprint of the MCP `tools/list` reply (1.11.49 live-check gap 1).
+ * Fingerprint of the published MCP `tools/list` (1.11.49 live-check gap 1;
+ * v1.13.1 finding 1).
  *
  * The server is stateless (one McpServer per request), so it cannot push
  * `notifications/tools/list_changed` across a deploy, although it declares
- * `tools.listChanged`. A client that cached an older tools/list keeps sending
- * old shapes. `get_context.versions.toolsList` and the server card's
- * `toolsListFingerprint` let a client (or a person) see that its cached list
- * is stale: if the fingerprint differs from the one it cached, list again.
+ * `tools.listChanged`. `get_context.versions.toolsList` and the server
+ * card's `toolsList.fingerprint` carry TOOLS_LIST_HASH: if it differs from
+ * the one a client cached, it lists tools again.
+ *
+ * TOOLS_LIST_HASH is fixed at build time (tools-list-hash.ts) from the full
+ * published list with flags off and with every flag on, plus the server
+ * version, so a release that changes replies but not schemas (1.13.0) still
+ * moves it. tools-fingerprint.test.ts fails when the list changes and the
+ * constant does not.
  */
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import type { McpToolContext } from "./auth";
@@ -35,11 +41,9 @@ function canonicalJson(value: unknown): string {
 	return JSON.stringify(value ?? null);
 }
 
-/** Short SHA-256 of the tool names, titles, descriptions and schemas, in name order. */
-export async function fingerprintToolsList(
-	tools: readonly ListedTool[],
-): Promise<string> {
-	const material = [...tools]
+/** Tool names, titles, descriptions, schemas and annotations, in name order. */
+function listMaterial(tools: readonly ListedTool[]) {
+	return [...tools]
 		.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 		.map((tool) => ({
 			name: tool.name,
@@ -49,11 +53,37 @@ export async function fingerprintToolsList(
 			outputSchema: tool.outputSchema ?? null,
 			annotations: tool.annotations ?? null,
 		}));
-	const bytes = new TextEncoder().encode(canonicalJson(material));
+}
+
+async function shortSha256(value: unknown): Promise<string> {
+	const bytes = new TextEncoder().encode(canonicalJson(value));
 	const digest = await crypto.subtle.digest("SHA-256", bytes);
 	return Array.from(new Uint8Array(digest).slice(0, 8))
 		.map((b) => b.toString(16).padStart(2, "0"))
 		.join("");
+}
+
+/** Short SHA-256 of one tools/list (key order and tool order ignored). */
+export async function fingerprintToolsList(
+	tools: readonly ListedTool[],
+): Promise<string> {
+	return shortSha256(listMaterial(tools));
+}
+
+/**
+ * The value TOOLS_LIST_HASH must hold: both published lists (flags off, all
+ * flags on) and the server version.
+ */
+export async function publishedToolsListHash(input: {
+	flagsOff: readonly ListedTool[];
+	flagsOn: readonly ListedTool[];
+	serverVersion: string;
+}): Promise<string> {
+	return shortSha256({
+		serverVersion: input.serverVersion,
+		flagsOff: listMaterial(input.flagsOff),
+		flagsOn: listMaterial(input.flagsOn),
+	});
 }
 
 type RpcReply = {
@@ -110,40 +140,4 @@ export async function listToolsForEnv(
 	} finally {
 		await server.close();
 	}
-}
-
-/** Fingerprint for this env's tool list, or null if it cannot be built. */
-export async function toolsListFingerprintForEnv(
-	env: Cloudflare.Env & { __mcp: McpToolContext },
-): Promise<string | null> {
-	try {
-		return await fingerprintToolsList(await listToolsForEnv(env));
-	} catch {
-		return null;
-	}
-}
-
-let anonymousFingerprint: Promise<string | null> | null = null;
-
-/**
- * Fingerprint of the list with no signed-in person (flag-gated tools as off
- * for an anonymous context), cached per isolate. Used by the server card.
- */
-export function anonymousToolsListFingerprint(
-	env: Cloudflare.Env,
-): Promise<string | null> {
-	if (!anonymousFingerprint) {
-		const pending = toolsListFingerprintForEnv({
-			...env,
-			__mcp: {} as McpToolContext,
-		});
-		anonymousFingerprint = pending;
-		// Do not keep a failure for the life of the isolate.
-		void pending.then((value) => {
-			if (value == null && anonymousFingerprint === pending) {
-				anonymousFingerprint = null;
-			}
-		});
-	}
-	return anonymousFingerprint;
 }

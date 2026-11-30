@@ -13,7 +13,7 @@ import {
 	resolveAgentSurface,
 } from "../agent-flag-context";
 import type { McpToolContext } from "../auth";
-import { err, featureDisabled, ok } from "../envelope";
+import { featureDisabled, ok } from "../envelope";
 import {
 	defineSharedTool,
 	type McpToolsEnv,
@@ -105,27 +105,20 @@ export function createSavedFoodToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "delete_saved_food",
 			description:
-				"Delete one of the caller's saved foods. Past Fuel entries keep their copied name and numbers. Pass confirm:true.",
+				"Delete one of the caller's saved foods. Past Fuel entries keep their copied name and numbers.",
 			inputSchema: z.object({
 				savedFoodId: UuidSchema,
-				confirm: z.boolean(),
 			}),
 			scopes: ["mcp:nutrition:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			needsApproval: true,
+			destructiveHint: true,
 			idempotentHint: true,
 			// #18: list only for callers who can use it.
 			mcpListedWhen: (e) =>
 				isNutritionSavedFoodEnabled(e, resolveAgentFlagContext(e, e.__mcp)),
 			handler: async (ctx, args) => {
-				if (args.confirm !== true) {
-					return err(
-						"delete_saved_food",
-						"invalid_input",
-						"Pass confirm:true to delete a saved food. Nothing was deleted.",
-					);
-				}
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				if (!(await isNutritionSavedFoodEnabled(env, flagContext))) {
 					return featureDisabled(

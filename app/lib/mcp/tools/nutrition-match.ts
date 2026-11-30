@@ -251,7 +251,7 @@ export function createNutritionMatchToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "clear_nutrition_match",
 			description:
-				"Forget the remembered USDA food for a Cargo name, so new Cargo with that name is matched again. Existing Cargo keeps its nutrition. Pass confirm:true.",
+				"Forget the remembered USDA food for a Cargo name, so new Cargo with that name is matched again. Existing Cargo keeps its nutrition.",
 			inputSchema: z.object({
 				name: z
 					.string()
@@ -259,7 +259,6 @@ export function createNutritionMatchToolDefs(env: McpToolsEnv) {
 					.min(1)
 					.max(200)
 					.describe("Cargo name, or name from list_nutrition_matches"),
-				confirm: z.boolean().optional(),
 			}),
 			scopes: ["mcp:inventory:write"],
 			rateLimitCategory: "mcp_write",
@@ -267,19 +266,6 @@ export function createNutritionMatchToolDefs(env: McpToolsEnv) {
 			destructiveHint: true,
 			idempotentHint: true,
 			handler: async (ctx, a) => {
-				if (a.confirm !== true) {
-					return err(
-						"clear_nutrition_match",
-						"invalid_input",
-						"Pass confirm:true to forget this pick.",
-						{
-							details: { field: "confirm" },
-							outcome: "no_effect",
-							recoveryHint:
-								"Ask the person, then call again with confirm:true.",
-						},
-					);
-				}
 				const normalizedName = normalizeForMatch(a.name);
 				const removed = normalizedName
 					? await clearUserMatchDecision(

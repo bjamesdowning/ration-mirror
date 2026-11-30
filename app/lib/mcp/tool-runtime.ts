@@ -119,6 +119,35 @@ export type SharedToolDefinition = {
 	) => Promise<ToolEnvelope<unknown>>;
 };
 
+/**
+ * The one `confirm` argument every destructive tool takes (v1.13.1 finding
+ * 3). Optional in the schema: a 2026-07-28 client that declared form
+ * elicitation is asked instead, and every other caller passes `confirm:true`.
+ */
+export const CONFIRM_ARG_DESCRIPTION =
+	"true once the person agreed. Without it nothing changes.";
+
+/** The sentence every destructive tool description ends with. */
+export const CONFIRM_DESCRIPTION_SENTENCE =
+	"Destructive: needs confirm:true after the person agrees.";
+
+/**
+ * The single needs-confirm reply for every destructive tool, on MCP and in
+ * Copilot (v1.13.1 finding 3).
+ */
+export function confirmationRequired(toolName: string): ToolEnvelope<never> {
+	return err(
+		toolName,
+		"confirmation_required",
+		"This change needs the person's go-ahead, so nothing was changed.",
+		{
+			details: { field: "confirm" },
+			recoveryHint: `Tell the person what ${toolName} will change, and once they agree call it again with confirm:true.`,
+			outcome: "no_effect",
+		},
+	);
+}
+
 /** Preserve schema-derived handler inference when declaring a tool. */
 export function defineSharedTool<TInputSchema extends z.ZodObject, TData>(
 	definition: Omit<
@@ -139,14 +168,29 @@ export function defineSharedTool<TInputSchema extends z.ZodObject, TData>(
 			? (args: Record<string, unknown>) =>
 					approval(definition.inputSchema.parse(args))
 			: approval;
+	const destructive = definition.destructiveHint === true;
 
 	return {
 		...definition,
+		// v1.13.1 finding 3: every destructive tool takes the same optional
+		// `confirm`, ends its description with the same sentence, and changes
+		// nothing without confirm:true. Built here so no tool can skip it.
+		description: destructive
+			? `${definition.description} ${CONFIRM_DESCRIPTION_SENTENCE}`
+			: definition.description,
+		inputSchema: destructive
+			? definition.inputSchema.extend({
+					confirm: z.boolean().optional().describe(CONFIRM_ARG_DESCRIPTION),
+				})
+			: definition.inputSchema,
+		readOnlyHint: destructive ? false : definition.readOnlyHint,
 		needsApproval,
 		// MCP and AI SDK adapters validate against inputSchema before execution.
 		// The generic declaration above keeps the handler coupled to that schema.
 		handler: (ctx, args) =>
-			definition.handler(ctx, args as z.output<TInputSchema>),
+			destructive && args.confirm !== true
+				? Promise.resolve(confirmationRequired(definition.name))
+				: definition.handler(ctx, args as z.output<TInputSchema>),
 	};
 }
 
@@ -405,23 +449,6 @@ export function makeTool<TArgs extends Record<string, unknown>, TData>(
 	};
 }
 
-/**
- * #17: every destructive MCP tool accepts `confirm`. Tools that already have
- * one keep it (some require `confirm:true`); the rest get an optional
- * boolean, where `false` changes nothing. MCP only; Copilot has its own
- * confirmation turn.
- */
-function withOptionalConfirm(definition: SharedToolDefinition): z.ZodObject {
-	const schema = definition.inputSchema;
-	if (!definition.destructiveHint || "confirm" in schema.shape) return schema;
-	return schema.extend({
-		confirm: z
-			.boolean()
-			.optional()
-			.describe("Optional. false changes nothing."),
-	});
-}
-
 /** True when the caller's credential has the tool's scopes. */
 function hasScopes(
 	ctx: McpToolContext,
@@ -443,7 +470,7 @@ export function registerSharedMcpTool(
 	definition: SharedToolDefinition,
 ): void {
 	enableHandlerSideInputValidation(server);
-	const inputSchema = withOptionalConfirm(definition);
+	const inputSchema = definition.inputSchema;
 	const handler = makeTool({
 		name: definition.name,
 		scopes: definition.scopes,
@@ -464,24 +491,17 @@ export function registerSharedMcpTool(
 		// They are checked here, after scope and rate limit, and come back as
 		// an `invalid_input` tool result that names the field.
 		handler: async (ctx, args) => {
+			// v1.13.1 finding 3: a destructive call without confirm:true gets
+			// the needs-confirm reply first, as the form path asks first.
+			if (
+				definition.destructiveHint &&
+				(args as { confirm?: unknown } | undefined)?.confirm !== true
+			) {
+				return confirmationRequired(definition.name);
+			}
 			const parsed = inputSchema.safeParse(args ?? {});
 			if (!parsed.success) {
 				return toolInputError(definition.name, parsed.error);
-			}
-			if (
-				inputSchema !== definition.inputSchema &&
-				(parsed.data as { confirm?: boolean }).confirm === false
-			) {
-				return err(
-					definition.name,
-					"invalid_input",
-					"confirm is false, so nothing was changed.",
-					{
-						details: { field: "confirm" },
-						recoveryHint: `Ask the person, then call ${definition.name} again with confirm:true or without confirm.`,
-						outcome: "no_effect",
-					},
-				);
 			}
 			return definition.handler(ctx, parsed.data as Record<string, unknown>);
 		},
@@ -492,10 +512,10 @@ export function registerSharedMcpTool(
 			definition.rateLimitCategory === "mcp_search" ||
 			definition.rateLimitCategory === "mcp_delegated_read");
 	const title = mcpToolTitle(definition.name);
-	// #22b: tools with their own `confirm` argument (not the optional one
-	// added above) can ask the person on a 2026-07-28 client that declared
-	// form elicitation.
-	const asksToConfirm = "confirm" in definition.inputSchema.shape;
+	// #22b, v1.13.1 finding 3: every destructive tool asks the person on a
+	// 2026-07-28 client that declared form elicitation; everyone else gets
+	// confirmation_required until they send confirm:true.
+	const asksToConfirm = definition.destructiveHint === true;
 	const call = async (args: Record<string, unknown>, view: McpCallView) => {
 		if (
 			asksToConfirm &&

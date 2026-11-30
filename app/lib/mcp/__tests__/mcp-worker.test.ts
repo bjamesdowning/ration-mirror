@@ -75,6 +75,7 @@ describe("MCP worker fetch", () => {
 
 	it("serves the MCP server card on the MCP host", async () => {
 		const { buildMcpServerCard } = await import("~/lib/agent-readiness");
+		const { TOOLS_LIST_HASH } = await import("~/lib/mcp/tools-list-hash");
 		const request = new Request(
 			"https://mcp.ration.mayutic.com/.well-known/mcp/server-card.json",
 		);
@@ -93,6 +94,7 @@ describe("MCP worker fetch", () => {
 						new Request(
 							"https://ration.mayutic.com/.well-known/mcp/server-card.json",
 						),
+						{ toolsListFingerprint: TOOLS_LIST_HASH },
 					),
 				),
 			),

@@ -224,7 +224,7 @@
 	{
 		"name": "apply_inventory_import",
 		"title": "Apply Cargo import",
-		"description": "Commit a Cargo import previewed with preview_inventory_import (previewToken valid 15 minutes). Call only after the person saw the preview. May merge into or overwrite Cargo lines. Idempotent via idempotencyKey. Returns createdIds and updatedIds (Cargo ids).",
+		"description": "Commit a Cargo import previewed with preview_inventory_import (previewToken valid 15 minutes). Call only after the person saw the preview. May merge into or overwrite Cargo lines. Idempotent via idempotencyKey. Returns createdIds and updatedIds (Cargo ids). Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -240,7 +240,7 @@
 					"description": "Stable client key (e.g. UUID) for safe retries."
 				},
 				"confirm": {
-					"description": "Optional. false changes nothing.",
+					"description": "true once the person agreed. Without it nothing changes.",
 					"type": "boolean"
 				}
 			},
@@ -250,6 +250,7 @@
 			]
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"idempotentHint": true,
 			"openWorldHint": false
@@ -258,7 +259,7 @@
 	{
 		"name": "apply_inventory_remove",
 		"title": "Apply Cargo removal",
-		"description": "Permanently delete the Cargo lines previewed with preview_inventory_remove (previewToken valid 15 minutes). Call only after the person saw the preview. Idempotent via idempotencyKey.",
+		"description": "Permanently delete the Cargo lines previewed with preview_inventory_remove (previewToken valid 15 minutes). Call only after the person saw the preview. Idempotent via idempotencyKey. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -274,7 +275,7 @@
 					"description": "Stable client key (e.g. UUID) for safe retries."
 				},
 				"confirm": {
-					"description": "Optional. false changes nothing.",
+					"description": "true once the person agreed. Without it nothing changes.",
 					"type": "boolean"
 				}
 			},
@@ -284,6 +285,7 @@
 			]
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"idempotentHint": true,
 			"openWorldHint": false
@@ -314,19 +316,18 @@
 	{
 		"name": "clear_active_meals",
 		"title": "Clear selected Meals",
-		"description": "Clear every selected Meal in the Galley. Destructive: pass confirm:true.",
+		"description": "Clear every selected Meal in the Galley. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
 				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
 					"type": "boolean"
 				}
-			},
-			"required": [
-				"confirm"
-			]
+			}
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"openWorldHint": false
 		}
@@ -334,19 +335,18 @@
 	{
 		"name": "clear_health_export",
 		"title": "Turn off Health export",
-		"description": "Ask the person's iPhone to delete the Apple Health samples Ration wrote for them. Pass confirm:true. Turning export off is separate.",
+		"description": "Ask the person's iPhone to delete the Apple Health samples Ration wrote for them. Turning export off is separate. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
 				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
 					"type": "boolean"
 				}
-			},
-			"required": [
-				"confirm"
-			]
+			}
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"idempotentHint": true,
 			"openWorldHint": false
@@ -355,7 +355,7 @@
 	{
 		"name": "clear_manifest_intake",
 		"title": "Clear Manifest eaten log",
-		"description": "Remove the caller's eaten Fuel entries for cooked Manifest entries, using operationKey. Does not uncook or restore Cargo. Destructive: pass confirm:true.",
+		"description": "Remove the caller's eaten Fuel entries for cooked Manifest entries, using operationKey. Does not uncook or restore Cargo. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -368,21 +368,22 @@
 						"format": "uuid"
 					}
 				},
-				"confirm": {
-					"type": "boolean"
-				},
 				"operationKey": {
 					"type": "string",
 					"format": "uuid"
+				},
+				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
+					"type": "boolean"
 				}
 			},
 			"required": [
 				"entryIds",
-				"confirm",
 				"operationKey"
 			]
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"idempotentHint": true,
 			"openWorldHint": false
@@ -391,13 +392,10 @@
 	{
 		"name": "clear_nutrition_goal",
 		"title": "Clear nutrition goals",
-		"description": "Close the caller's open nutrition goals as of asOfDate (default the kitchen's today), using operationKey. Destructive: pass confirm:true.",
+		"description": "Close the caller's open nutrition goals as of asOfDate (default the kitchen's today), using operationKey. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
-				"confirm": {
-					"type": "boolean"
-				},
 				"asOfDate": {
 					"description": "Calendar date to close goals as of (default: kitchen local today, or UTC when no zone is stored)",
 					"type": "string",
@@ -406,14 +404,18 @@
 				"operationKey": {
 					"type": "string",
 					"format": "uuid"
+				},
+				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
+					"type": "boolean"
 				}
 			},
 			"required": [
-				"confirm",
 				"operationKey"
 			]
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"idempotentHint": true,
 			"openWorldHint": false
@@ -422,7 +424,7 @@
 	{
 		"name": "clear_nutrition_match",
 		"title": "Forget USDA food for a Cargo name",
-		"description": "Forget the remembered USDA food for a Cargo name, so new Cargo with that name is matched again. Existing Cargo keeps its nutrition. Pass confirm:true.",
+		"description": "Forget the remembered USDA food for a Cargo name, so new Cargo with that name is matched again. Existing Cargo keeps its nutrition. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -433,6 +435,7 @@
 					"description": "Cargo name, or name from list_nutrition_matches"
 				},
 				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
 					"type": "boolean"
 				}
 			},
@@ -441,6 +444,7 @@
 			]
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"idempotentHint": true,
 			"openWorldHint": false
@@ -449,7 +453,7 @@
 	{
 		"name": "commit_manifest_plan",
 		"title": "Commit Manifest plan",
-		"description": "Write a confirmed Manifest schedule (max 50 entries), optionally syncing Supply. Use for filling a week. Pass confirm:true.",
+		"description": "Write a confirmed Manifest schedule (max 50 entries), optionally syncing Supply. Use for filling a week. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -512,16 +516,16 @@
 					"type": "boolean"
 				},
 				"confirm": {
-					"type": "boolean",
-					"description": "Set true to confirm the schedule after the user agrees."
+					"description": "true once the person agreed. Without it nothing changes.",
+					"type": "boolean"
 				}
 			},
 			"required": [
-				"entries",
-				"confirm"
+				"entries"
 			]
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"openWorldHint": false
 		}
@@ -529,13 +533,10 @@
 	{
 		"name": "complete_supply_list",
 		"title": "Complete Supply List",
-		"description": "Dock bought Supply Items from the Live list into Cargo and remove them from the list (all bought items, or only itemIds). Each item merges into its linked Cargo item, else a Cargo line with the same name, else the same food in the same unit family; otherwise a new Cargo line is created. Each item reports matchedBy (linked_item, exact_name, contained_name, similar_name, or null when created) and mergedInto or created {id, name}; new lines carry nutritionOutcome. USDA nutrition for new lines is looked up after the dock (nutritionOutcome.status pending with a nutrition_pending warning); read the line again with get_cargo_item for the result. Idempotent: the reply carries operationKey (yours, or one derived from itemIds); a retry with the same operationKey, or the same itemIds, returns the first reply with replayed:true and docks nothing again. On timeout_ambiguous, retry with that operationKey. Destructive: pass confirm:true.",
+		"description": "Dock bought Supply Items from the Live list into Cargo and remove them from the list (all bought items, or only itemIds). Each item merges into its linked Cargo item, else a Cargo line with the same name, else the same food in the same unit family; otherwise a new Cargo line is created. Each item reports matchedBy (linked_item, exact_name, contained_name, similar_name, or null when created) and mergedInto or created {id, name}; new lines carry nutritionOutcome. USDA nutrition for new lines is looked up after the dock (nutritionOutcome.status pending with a nutrition_pending warning); read the line again with get_cargo_item for the result. Idempotent: the reply carries operationKey (yours, or one derived from itemIds); a retry with the same operationKey, or the same itemIds, returns the first reply with replayed:true and docks nothing again. On timeout_ambiguous, retry with that operationKey. supplyResyncFailed:true means the dock went through but Supply was not refreshed: follow its recoveryHint. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
-				"confirm": {
-					"type": "boolean"
-				},
 				"listId": {
 					"type": "string",
 					"format": "uuid"
@@ -554,13 +555,15 @@
 					"description": "Idempotency key (UUID). Reuse it to retry; a replay returns the first reply. Without it, a key is derived from listId + itemIds when itemIds is set.",
 					"type": "string",
 					"format": "uuid"
+				},
+				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
+					"type": "boolean"
 				}
-			},
-			"required": [
-				"confirm"
-			]
+			}
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"openWorldHint": false
 		}
@@ -641,7 +644,7 @@
 	{
 		"name": "create_meal",
 		"title": "Create Meal",
-		"description": "Create a Meal in the Galley from a complete structured Meal (Ingredients, directions, servings). No credits. For a link, read the page or caption yourself and pass the structured Meal; Copilot users should use Galley Import.",
+		"description": "Create a Meal in the Galley from a complete structured Meal (Ingredients, directions, servings). No credits. For a link, read the page or caption yourself and pass the structured Meal; Copilot users should use Galley Import. Confirm any nutritionWarnings with the person.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -791,7 +794,7 @@
 	{
 		"name": "delete_meal",
 		"title": "Delete Meal",
-		"description": "Delete a Meal from the Galley, with its Ingredients, tags and Manifest entries. Destructive: pass confirm:true.",
+		"description": "Delete a Meal from the Galley, with its Ingredients, tags and Manifest entries. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -800,15 +803,16 @@
 					"format": "uuid"
 				},
 				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
 					"type": "boolean"
 				}
 			},
 			"required": [
-				"mealId",
-				"confirm"
+				"mealId"
 			]
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"openWorldHint": false
 		}
@@ -816,7 +820,7 @@
 	{
 		"name": "delete_saved_food",
 		"title": "Delete saved food",
-		"description": "Delete one of the caller's saved foods. Past Fuel entries keep their copied name and numbers. Pass confirm:true.",
+		"description": "Delete one of the caller's saved foods. Past Fuel entries keep their copied name and numbers. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -825,16 +829,17 @@
 					"format": "uuid"
 				},
 				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
 					"type": "boolean"
 				}
 			},
 			"required": [
-				"savedFoodId",
-				"confirm"
+				"savedFoodId"
 			]
 		},
 		"annotations": {
-			"destructiveHint": false,
+			"readOnlyHint": false,
+			"destructiveHint": true,
 			"idempotentHint": true,
 			"openWorldHint": false
 		}
@@ -1171,7 +1176,7 @@
 	{
 		"name": "get_meal_plan",
 		"title": "Get Manifest",
-		"description": "The Manifest: scheduled Meals by date and slot for days (defaults to 7, max 14) from startDate (default the kitchen's today, or today UTC without a zone). status is planned or cooked. Cooking is not eating. gramsPerServing (when known) converts plated grams for log_manifest_intake; never invent it. With nutrition read scope and consent, entries include the caller's personalIntake and loggedByYou.",
+		"description": "The Manifest: scheduled Meals by date and slot for days (defaults to 7, max 14) from startDate (default the kitchen's today, or today UTC without a zone). status is planned or cooked. Cooking is not eating. gramsPerServing (the Meal's total mass ÷ its servings, when known) converts plated grams for log_manifest_intake; never invent it. energyKcalPerServing is kcal per one of those servings. With nutrition read scope and consent, entries include the caller's personalIntake and loggedByYou.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -1416,7 +1421,7 @@
 	{
 		"name": "import_inventory_csv",
 		"title": "Import Cargo CSV",
-		"description": "Import Cargo from a CSV string (max 1 MB) in one call. For large or untrusted input use preview_inventory_import. May add or overwrite Cargo: pass confirm:true.",
+		"description": "Import Cargo from a CSV string (max 1 MB) in one call. For large or untrusted input use preview_inventory_import. May add or overwrite Cargo. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -1431,17 +1436,17 @@
 					"maxLength": 128
 				},
 				"confirm": {
-					"type": "boolean",
-					"description": "Set true to confirm the import after the user agrees."
+					"description": "true once the person agreed. Without it nothing changes.",
+					"type": "boolean"
 				}
 			},
 			"required": [
 				"csv",
-				"idempotencyKey",
-				"confirm"
+				"idempotencyKey"
 			]
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"openWorldHint": false
 		}
@@ -2360,7 +2365,7 @@
 	{
 		"name": "remove_cargo_item",
 		"title": "Remove Cargo item",
-		"description": "Permanently delete a Cargo line. Destructive: pass confirm:true. To keep a restock reminder, set quantity 0 with update_cargo_item instead.",
+		"description": "Permanently delete a Cargo line. To keep a restock reminder, set quantity 0 with update_cargo_item instead. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -2369,52 +2374,8 @@
 					"format": "uuid"
 				},
 				"confirm": {
-					"type": "boolean",
-					"description": "Set true to confirm permanent removal."
-				}
-			},
-			"required": [
-				"itemId",
-				"confirm"
-			]
-		},
-		"annotations": {
-			"destructiveHint": true,
-			"openWorldHint": false
-		}
-	},
-	{
-		"name": "remove_meal_plan_entry",
-		"title": "Remove Manifest entry",
-		"description": "Remove one entry from the Manifest.",
-		"inputSchema": {
-			"type": "object",
-			"properties": {
-				"entryId": {
-					"type": "string",
-					"format": "uuid"
-				}
-			},
-			"required": [
-				"entryId"
-			]
-		},
-		"annotations": {
-			"destructiveHint": false,
-			"idempotentHint": true,
-			"openWorldHint": false
-		}
-	},
-	{
-		"name": "remove_supply_item",
-		"title": "Remove Supply Item",
-		"description": "Remove a Supply Item from the list. If it was bought, use mark_supply_purchased_bulk then complete_supply_list.",
-		"inputSchema": {
-			"type": "object",
-			"properties": {
-				"itemId": {
-					"type": "string",
-					"format": "uuid"
+					"description": "true once the person agreed. Without it nothing changes.",
+					"type": "boolean"
 				}
 			},
 			"required": [
@@ -2422,7 +2383,61 @@
 			]
 		},
 		"annotations": {
-			"destructiveHint": false,
+			"readOnlyHint": false,
+			"destructiveHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "remove_meal_plan_entry",
+		"title": "Remove Manifest entry",
+		"description": "Remove one entry from the Manifest. Destructive: needs confirm:true after the person agrees.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"entryId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"entryId"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": false,
+			"destructiveHint": true,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "remove_supply_item",
+		"title": "Remove Supply Item",
+		"description": "Remove a Supply Item from the list. If it was bought, use mark_supply_purchased_bulk then complete_supply_list. Destructive: needs confirm:true after the person agrees.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"itemId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"itemId"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": false,
+			"destructiveHint": true,
 			"idempotentHint": true,
 			"openWorldHint": false
 		}
@@ -2430,11 +2445,12 @@
 	{
 		"name": "save_diary_food_to_kitchen",
 		"title": "Save Fuel entry to Cargo",
-		"description": "Copy one of the caller's Fuel entries into the kitchen as a Cargo item or a Galley Meal. The Fuel entry stays private. Pass confirm:true.",
+		"description": "Copy one of the caller's Fuel entries into the kitchen as a Cargo item or a Galley Meal. The Fuel entry stays private. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
 				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
 					"type": "boolean"
 				},
 				"target": {
@@ -2454,13 +2470,13 @@
 				}
 			},
 			"required": [
-				"confirm",
 				"target",
 				"operationKey",
 				"intakeId"
 			]
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"idempotentHint": true,
 			"openWorldHint": false
@@ -2628,7 +2644,7 @@
 	{
 		"name": "search_ingredients",
 		"title": "Search Cargo",
-		"description": "Search Cargo by name: exact name first, then semantic matches (from 0.6). Each hit has matchScore, reason and cookMatch (true at 0.78 or above with agreeing names; 'rice' is never 'Rice vinegar').",
+		"description": "Search Cargo by name. Hits come in class order: exact_name, contained_name (the name holds every query word), then semantic matches (from 0.6); highest matchScore first within a class. Each hit has matchType, matchScore and cookMatch (true at 0.78 or above with agreeing names; 'rice' is never 'Rice vinegar'). A semantic matchScore is a raw embedding score that runs high for short names: compare it only within its class.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -2711,7 +2727,7 @@
 	{
 		"name": "set_health_export",
 		"title": "Turn on Health export",
-		"description": "Turn the caller's Apple Health export on or off. Pass confirm:true. The iPhone writes samples after its permission sheet; turning off deletes nothing.",
+		"description": "Turn the caller's Apple Health export on or off. The iPhone writes samples after its permission sheet; turning off deletes nothing. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -2728,16 +2744,17 @@
 					]
 				},
 				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
 					"type": "boolean"
 				}
 			},
 			"required": [
-				"enabled",
-				"confirm"
+				"enabled"
 			]
 		},
 		"annotations": {
-			"destructiveHint": false,
+			"readOnlyHint": false,
+			"destructiveHint": true,
 			"idempotentHint": true,
 			"openWorldHint": false
 		}
@@ -3192,7 +3209,7 @@
 	{
 		"name": "update_meal",
 		"title": "Update Meal",
-		"description": "Update a Galley Meal: pass the complete meal object with id (from get_meal). nutritionOverride sets per-serving values yourself; null returns to totals computed from Ingredients. The reply has nutrition.source: meal_override, computed, or null while computing.",
+		"description": "Update a Galley Meal: pass the complete meal object with id (from get_meal). nutritionOverride sets per-serving values yourself; null returns to totals computed from Ingredients. The reply has nutrition.source: meal_override, computed, or null while computing. Confirm any nutritionWarnings with the person.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -3516,11 +3533,12 @@
 	{
 		"name": "void_diary_food",
 		"title": "Remove Fuel entry",
-		"description": "Remove one of the caller's Fuel entries (fuelEntryId or intakeId). Does not restore Cargo. Destructive: pass confirm:true. Needs approval.",
+		"description": "Remove one of the caller's Fuel entries (fuelEntryId or intakeId). Does not restore Cargo. Needs approval. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
 				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
 					"type": "boolean"
 				},
 				"operationKey": {
@@ -3533,12 +3551,12 @@
 				}
 			},
 			"required": [
-				"confirm",
 				"operationKey",
 				"intakeId"
 			]
 		},
 		"annotations": {
+			"readOnlyHint": false,
 			"destructiveHint": true,
 			"idempotentHint": true,
 			"openWorldHint": false

@@ -70,10 +70,25 @@ const dayBefore = (today: string) => daysBefore(today, 1);
 
 type Warning = { code: string; message: string };
 
-/** Carry-over item 6: search_ingredients hits come highest matchScore first. */
-const expectScoreOrder = (matches: Row[]) => {
-	const scores = matches.map((row) => Number(row.matchScore));
-	expect(scores).toEqual([...scores].sort((a, b) => b - a));
+/**
+ * v1.13.1 finding 2: search_ingredients hits come in class order (exact,
+ * contained name, then vector hits), highest matchScore first in a class.
+ */
+const matchClass = (row: Row) =>
+	row.matchType === "exact_name"
+		? 0
+		: row.matchType === "contained_name"
+			? 1
+			: 2;
+const expectClassOrder = (matches: Row[]) => {
+	const classes = matches.map(matchClass);
+	expect(classes).toEqual([...classes].sort((a, b) => a - b));
+	for (const cls of [0, 1, 2]) {
+		const scores = matches
+			.filter((row) => matchClass(row) === cls)
+			.map((row) => Number(row.matchScore));
+		expect(scores).toEqual([...scores].sort((a, b) => b - a));
+	}
 };
 const warningCodes = (row: Row | undefined) =>
 	((row?.nutritionWarnings as Warning[] | undefined) ?? []).map(
@@ -112,7 +127,7 @@ export const TOOL_CASES: ToolCase[] = [
 			expect(context).not.toHaveProperty("keyPrefix");
 			// A readable key name survives; opaque ones are dropped.
 			expect(context.keyName).toBe("MCP e2e");
-			// Gap 1: a fingerprint of this caller's tools/list.
+			// Gap 1, v1.13.1 finding 1: the build-time tools/list hash.
 			expect(String(record(context.versions).toolsList)).toMatch(
 				/^[0-9a-f]{16}$/,
 			);
@@ -249,9 +264,13 @@ export const TOOL_CASES: ToolCase[] = [
 	{
 		id: "apply_inventory_import",
 		tool: "apply_inventory_import",
+		// The modern-client file runs first and its destructive calls use the
+		// same mcp_write window; start the first write window fresh (v1.13.1).
+		freshRateWindow: true,
 		args: (ctx) => ({
 			previewToken: record(ctx.data("preview_inventory_import")).previewToken,
 			idempotencyKey: key(1),
+			confirm: true,
 		}),
 		maxBytes: 1_500,
 		check: (data, ctx) => {
@@ -327,6 +346,15 @@ export const TOOL_CASES: ToolCase[] = [
 			expect((meal.nutritionWarnings as Warning[])[0]?.message).toContain(
 				"carrots",
 			);
+			// v1.13.1 finding 7: attribution units are named.
+			const [lentils] = record(meal.nutrition).attributions as Row[];
+			expect(lentils).toMatchObject({
+				ingredientName: "red lentils",
+				gramsInRecipe: 200,
+				contributionPerServing: { energyKcal: 420 },
+			});
+			expect(lentils).not.toHaveProperty("contribution");
+			expect(lentils).not.toHaveProperty("grams");
 		},
 	},
 	{
@@ -336,6 +364,13 @@ export const TOOL_CASES: ToolCase[] = [
 		maxBytes: 2_500,
 		check: (data) => {
 			expect(JSON.stringify(data)).toContain("E2E lentil soup");
+			// v1.13.1 finding 6: seeded recipeMassG 800 ÷ 2 servings, and the
+			// seeded per-serving kcal (420).
+			const soup = (record(data).entries as Row[]).find(
+				(entry) => entry.mealName === "E2E lentil soup",
+			);
+			expect(soup?.gramsPerServing).toBe(400);
+			expect(soup?.energyKcalPerServing).toBe(420);
 		},
 	},
 	{
@@ -966,24 +1001,24 @@ export const TOOL_CASES: ToolCase[] = [
 		maxBytes: 4_000,
 		check: (data, ctx) => {
 			const matches = record(data).matches as Row[];
-			// Carry-over item 6: highest matchScore first, across reasons. The
-			// contained-name line (0.95) is still returned, and is the only
-			// cookMatch; the higher-scoring butter (0.96) disagrees by name.
-			expectScoreOrder(matches);
+			expectClassOrder(matches);
+			// v1.13.1 finding 2: class first. The contained-name line leads and
+			// is the only cookMatch, though the butter vector hit (0.96)
+			// outscores it: that score disagrees by name.
 			expect(matches.map((row) => row.id)).toEqual([
-				ctx.ids.cargoButterId,
 				ctx.ids.cargoPeanutButterId,
+				ctx.ids.cargoButterId,
 			]);
 			expect(matches[0]).toMatchObject({
+				cookMatch: true,
+				matchType: "contained_name",
+				reason: "contained_name",
+			});
+			expect(matches[1]).toMatchObject({
 				matchScore: 0.96,
 				cookMatch: false,
 				matchType: "name_disagrees",
 				reason: "name_disagrees",
-			});
-			expect(matches[1]).toMatchObject({
-				cookMatch: true,
-				matchType: "contained_name",
-				reason: "contained_name",
 			});
 		},
 	},
@@ -1281,6 +1316,61 @@ export const TOOL_CASES: ToolCase[] = [
 			expect(nutrition?.source).not.toBe("meal_override");
 		},
 	},
+	// v1.13.1 finding 5: update_meal returns the warnings get_meal would.
+	{
+		id: "update_meal:nutrition-warnings",
+		tool: "update_meal",
+		freshRateWindow: true,
+		args: (ctx) => ({
+			meal: {
+				id: ctx.ids.mealPancakesId,
+				name: "E2E pancakes",
+				domain: "food",
+				servings: 1,
+				ingredients: [
+					{ ingredientName: "flour", quantity: 250, unit: "g" },
+					{ ingredientName: "whole milk", quantity: 300, unit: "ml" },
+				],
+				tags: [],
+			},
+			nutritionOverride: {
+				energyKcal: 2400,
+				proteinG: 60,
+				fatG: 80,
+				carbsG: 360,
+			},
+		}),
+		maxBytes: 3_000,
+		check: (data) => {
+			expect(warningCodes(record(data))).toContain(
+				"servings_default_high_kcal",
+			);
+		},
+	},
+	{
+		id: "update_meal:nutrition-warnings-reset",
+		tool: "update_meal",
+		args: (ctx) => ({
+			meal: {
+				id: ctx.ids.mealPancakesId,
+				name: "E2E pancakes",
+				domain: "food",
+				servings: 4,
+				ingredients: [
+					{ ingredientName: "flour", quantity: 250, unit: "g" },
+					{ ingredientName: "whole milk", quantity: 300, unit: "ml" },
+				],
+				tags: [],
+			},
+			nutritionOverride: null,
+		}),
+		maxBytes: 3_000,
+		check: (data) => {
+			expect(warningCodes(record(data))).not.toContain(
+				"servings_default_high_kcal",
+			);
+		},
+	},
 	// 1.11.49 live-check gap 4: "120" was silently coerced to 120.
 	{
 		id: "add_cargo_item:quoted-number-named",
@@ -1496,7 +1586,7 @@ export const TOOL_CASES: ToolCase[] = [
 				reason: "contained_name",
 				cookMatch: true,
 			});
-			expectScoreOrder(matches);
+			expectClassOrder(matches);
 			// Chef 1.12.1 F4: a contained_name hit is never scored 0.
 			const score = Number(matches[0]?.matchScore);
 			expect(score).toBeGreaterThanOrEqual(0.78);
@@ -1516,7 +1606,30 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "clear_nutrition_match:needs-confirm",
 		tool: "clear_nutrition_match",
 		args: () => ({ name: "Whole milk" }),
-		expectError: "invalid_input",
+		expectError: "confirmation_required",
+		maxBytes: 1_200,
+	},
+	// v1.13.1 finding 3: the two remove tools now take the confirm contract.
+	{
+		id: "remove_supply_item:needs-confirm",
+		tool: "remove_supply_item",
+		args: () => ({ itemId: key(90) }),
+		expectError: "confirmation_required",
+		maxBytes: 1_200,
+	},
+	{
+		id: "remove_meal_plan_entry:needs-confirm",
+		tool: "remove_meal_plan_entry",
+		args: () => ({ entryId: key(91) }),
+		expectError: "confirmation_required",
+		maxBytes: 1_200,
+	},
+	{
+		id: "remove_meal_plan_entry:confirmed",
+		tool: "remove_meal_plan_entry",
+		// Ran: no such entry, so not_found rather than the confirm reply.
+		args: () => ({ entryId: key(91), confirm: true }),
+		expectError: "not_found",
 		maxBytes: 1_200,
 	},
 	{

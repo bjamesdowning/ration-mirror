@@ -355,9 +355,8 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "clear_nutrition_goal",
 			description:
-				"Close the caller's open nutrition goals as of asOfDate (default the kitchen's today), using operationKey. Destructive: pass confirm:true.",
+				"Close the caller's open nutrition goals as of asOfDate (default the kitchen's today), using operationKey.",
 			inputSchema: z.object({
-				confirm: z.boolean(),
 				asOfDate: z
 					.string()
 					.regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YYYY-MM-DD")
@@ -381,13 +380,6 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 					resolveAgentFlagContext(e, e.__mcp),
 				),
 			handler: async (ctx, a) => {
-				if (!a.confirm) {
-					return err(
-						"clear_nutrition_goal",
-						"invalid_input",
-						"Pass confirm:true to clear nutrition goals.",
-					);
-				}
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				const enabled = await isFeatureEnabled(
 					env,
@@ -461,10 +453,9 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "clear_manifest_intake",
 			description:
-				"Remove the caller's eaten Fuel entries for cooked Manifest entries, using operationKey. Does not uncook or restore Cargo. Destructive: pass confirm:true.",
+				"Remove the caller's eaten Fuel entries for cooked Manifest entries, using operationKey. Does not uncook or restore Cargo.",
 			inputSchema: z.object({
 				entryIds: z.array(UuidSchema).min(1).max(50),
-				confirm: z.boolean(),
 				operationKey: UuidSchema,
 			}),
 			scopes: ["mcp:nutrition:write"],
@@ -474,13 +465,6 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 			destructiveHint: true,
 			idempotentHint: true,
 			handler: async (ctx, a) => {
-				if (!a.confirm) {
-					return err(
-						"clear_manifest_intake",
-						"invalid_input",
-						"Pass confirm:true to clear personal intake.",
-					);
-				}
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				const plan = await ensureMealPlan(env.DB, ctx.organizationId);
 				const principal = nutritionPrincipal(ctx);

@@ -52,7 +52,7 @@ export const MCP_GUIDE_MARKDOWN = `# Ration MCP guide
 - Never invent grams for a household unit. Confirm any \`nutritionWarnings\` with the person.
 - \`nutrition.serving\` says what \`perServing\` covers. For \`per_100g\`, \`perServing\` is the per-100 g values: scale by the grams eaten.
 - A Meal's fibre, sodium and other optional nutrients may be summed from only some Ingredients; \`partial_micronutrients\` says so.
-- search_ingredients returns hits highest \`matchScore\` first. Use a hit for cooking only when \`cookMatch\` is true; \`matchType\` says why it matched.
+- search_ingredients returns hits by \`matchType\` class (exact_name, contained_name, then semantic hits), highest \`matchScore\` first within a class. A semantic score runs high for short names, so compare scores only within a class. Use a hit for cooking only when \`cookMatch\` is true.
 - Nothing here is medical advice.
 `;
 

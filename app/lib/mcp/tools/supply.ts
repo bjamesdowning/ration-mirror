@@ -86,6 +86,23 @@ export function completeSupplyListOperationKey(args: {
 	);
 }
 
+/**
+ * v1.13.1 finding 4: the dock committed, but the step after it failed:
+ * settling the restock picks (Cargo selections) for the docked lines and
+ * rebuilding the Live Supply List. The Cargo is right; the picks may still
+ * be on, so a later rebuild can list those items again. There is no MCP
+ * tool for restock picks, so the hint sends the person to the app. Never
+ * dock again: that would add the items twice.
+ */
+export const SUPPLY_RESYNC_RECOVERY_HINT =
+	"The items are in Cargo; do not dock again. Supply was not refreshed, so re-read get_supply_list; if docked items are still listed, their restock picks are still on: ask the person to check them in the app.";
+
+function withSupplyResyncHint<T extends object>(result: T): T {
+	return (result as { supplyResyncFailed?: boolean }).supplyResyncFailed
+		? { ...result, recoveryHint: SUPPLY_RESYNC_RECOVERY_HINT }
+		: result;
+}
+
 export function createSupplyToolDefs(env: McpToolsEnv) {
 	return [
 		defineSharedTool({
@@ -233,6 +250,8 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 			scopes: ["mcp:supply:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
+			destructiveHint: true,
+			idempotentHint: true,
 			handler: async (ctx, a) => {
 				const list = await ensureSupplyList(env.DB, ctx.organizationId);
 				if (!list) {
@@ -337,9 +356,8 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "complete_supply_list",
 			description:
-				"Dock bought Supply Items from the Live list into Cargo and remove them from the list (all bought items, or only itemIds). Each item merges into its linked Cargo item, else a Cargo line with the same name, else the same food in the same unit family; otherwise a new Cargo line is created. Each item reports matchedBy (linked_item, exact_name, contained_name, similar_name, or null when created) and mergedInto or created {id, name}; new lines carry nutritionOutcome. USDA nutrition for new lines is looked up after the dock (nutritionOutcome.status pending with a nutrition_pending warning); read the line again with get_cargo_item for the result. Idempotent: the reply carries operationKey (yours, or one derived from itemIds); a retry with the same operationKey, or the same itemIds, returns the first reply with replayed:true and docks nothing again. On timeout_ambiguous, retry with that operationKey. Destructive: pass confirm:true.",
+				"Dock bought Supply Items from the Live list into Cargo and remove them from the list (all bought items, or only itemIds). Each item merges into its linked Cargo item, else a Cargo line with the same name, else the same food in the same unit family; otherwise a new Cargo line is created. Each item reports matchedBy (linked_item, exact_name, contained_name, similar_name, or null when created) and mergedInto or created {id, name}; new lines carry nutritionOutcome. USDA nutrition for new lines is looked up after the dock (nutritionOutcome.status pending with a nutrition_pending warning); read the line again with get_cargo_item for the result. Idempotent: the reply carries operationKey (yours, or one derived from itemIds); a retry with the same operationKey, or the same itemIds, returns the first reply with replayed:true and docks nothing again. On timeout_ambiguous, retry with that operationKey. supplyResyncFailed:true means the dock went through but Supply was not refreshed: follow its recoveryHint.",
 			inputSchema: z.object({
-				confirm: z.boolean(),
 				listId: UuidSchema.optional(),
 				itemIds: z
 					.array(UuidSchema)
@@ -360,13 +378,6 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 			needsApproval: true,
 			destructiveHint: true,
 			handler: async (ctx, a) => {
-				if (!a.confirm) {
-					return err(
-						"complete_supply_list",
-						"invalid_input",
-						"Pass confirm:true to dock purchased items into the pantry.",
-					);
-				}
 				let list = await ensureSupplyList(env.DB, ctx.organizationId);
 				if (a.listId) {
 					const enabled = await isFeatureEnabled(
@@ -413,7 +424,10 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 						waitUntil: ctx.waitUntil,
 					},
 				);
-				return ok("complete_supply_list", withDockNutritionHints(result));
+				return ok(
+					"complete_supply_list",
+					withSupplyResyncHint(withDockNutritionHints(result)),
+				);
 			},
 		}),
 		defineSharedTool({

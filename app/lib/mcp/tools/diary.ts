@@ -338,7 +338,7 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "void_diary_food",
 			description:
-				"Remove one of the caller's Fuel entries (fuelEntryId or intakeId). Does not restore Cargo. Destructive: pass confirm:true. Needs approval.",
+				"Remove one of the caller's Fuel entries (fuelEntryId or intakeId). Does not restore Cargo. Needs approval.",
 			inputSchema: DiaryVoidSchema.extend({ intakeId: UuidSchema }),
 			scopes: ["mcp:nutrition:write"],
 			rateLimitCategory: "mcp_write",
@@ -347,13 +347,6 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 			destructiveHint: true,
 			idempotentHint: true,
 			handler: async (ctx, args) => {
-				if (!args.confirm) {
-					return err(
-						"void_diary_food",
-						"invalid_input",
-						"Pass confirm:true to void this personal food log.",
-					);
-				}
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				if (!(await isNutritionFastLogEnabled(env, flagContext))) {
 					return featureDisabled(
@@ -379,7 +372,7 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "save_diary_food_to_kitchen",
 			description:
-				"Copy one of the caller's Fuel entries into the kitchen as a Cargo item or a Galley Meal. The Fuel entry stays private. Pass confirm:true.",
+				"Copy one of the caller's Fuel entries into the kitchen as a Cargo item or a Galley Meal. The Fuel entry stays private.",
 			inputSchema: DiaryKitchenSaveSchema.extend({ intakeId: UuidSchema }),
 			scopes: ["mcp:nutrition:write"],
 			rateLimitCategory: "mcp_write",
@@ -388,13 +381,6 @@ export function createDiaryToolDefs(env: McpToolsEnv) {
 			destructiveHint: true,
 			idempotentHint: true,
 			handler: async (ctx, args) => {
-				if (!args.confirm) {
-					return err(
-						"save_diary_food_to_kitchen",
-						"invalid_input",
-						"Pass confirm:true to copy this food into the kitchen.",
-					);
-				}
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				if (!(await isNutritionFastLogEnabled(env, flagContext))) {
 					return featureDisabled(

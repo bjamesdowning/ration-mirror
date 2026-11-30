@@ -7,6 +7,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { describe, expect, it, vi } from "vitest";
 import {
 	buildCopilotMcpContext,
+	COPILOT_CONFIRMED_IN_CHAT,
 	COPILOT_MCP_SCOPES,
 	createCopilotToolDefs,
 	toAiSdkTools,
@@ -118,5 +119,52 @@ describe("toAiSdkTools approvalOverride", () => {
 			expect(await needsApprovalOf(plain, name)).toBe(false);
 			expect(await needsApprovalOf(undef, name)).toBe(false);
 		}
+	});
+});
+
+describe("Copilot and the destructive confirm contract (v1.13.1 finding 3)", () => {
+	const env = createMockEnv() as unknown as Cloudflare.Env;
+	const all = createCopilotToolDefs(makeEnv(), {
+		includeDiaryTools: true,
+		includeSavedFoodTools: true,
+	});
+
+	it("destructive Copilot tools without a card or chat step take confirm from the model", () => {
+		const uncovered = all
+			.filter((d) => d.destructiveHint)
+			.filter(
+				(d) =>
+					d.needsApproval !== true && !COPILOT_CONFIRMED_IN_CHAT.has(d.name),
+			)
+			.map((d) => d.name);
+		// Unchanged by v1.13.1: the model asks, then sends confirm:true, and
+		// gets confirmation_required without it, as an MCP client does.
+		expect(uncovered).toEqual(["clear_nutrition_match"]);
+		for (const name of COPILOT_CONFIRMED_IN_CHAT) {
+			expect(all.find((d) => d.name === name)?.destructiveHint).toBe(true);
+		}
+	});
+
+	it.each([
+		["remove_supply_item", { itemId: "00000000-0000-4000-8000-000000000001" }],
+		[
+			"remove_meal_plan_entry",
+			{ entryId: "00000000-0000-4000-8000-000000000001" },
+		],
+		["remove_cargo_item", { itemId: "00000000-0000-4000-8000-000000000001" }],
+	])("%s without confirm is not refused for confirm", async (name, args) => {
+		const tools = toAiSdkTools(env, copilotCtx) as Record<
+			string,
+			{ execute: (a: unknown, o: unknown) => Promise<unknown> }
+		>;
+		const out = (await tools[name]
+			.execute(args, {
+				toolCallId: "t1",
+				messages: [],
+			})
+			.catch((e: unknown) => ({ thrown: String(e) }))) as {
+			error?: { code?: string };
+		};
+		expect(out.error?.code).not.toBe("confirmation_required");
 	});
 });

@@ -478,6 +478,26 @@ describe("agentMealNutrition (Chef 1.12.0 item 6)", () => {
 		});
 	});
 
+	it("names attribution units: contributionPerServing and gramsInRecipe (v1.13.1 finding 7)", () => {
+		const out = agentMealNutrition({
+			...computed,
+			attributions: [
+				{
+					ingredientName: "Oats",
+					source: "usda",
+					grams: 200,
+					contribution: { energyKcal: 380 },
+				},
+			],
+		}) as { attributions: Array<Record<string, unknown>> };
+		expect(out.attributions[0]).toEqual({
+			ingredientName: "Oats",
+			source: "usda",
+			gramsInRecipe: 200,
+			contributionPerServing: { energyKcal: 380 },
+		});
+	});
+
 	it("labels a hand-set Meal override meal_override", () => {
 		expect(
 			agentMealNutrition({

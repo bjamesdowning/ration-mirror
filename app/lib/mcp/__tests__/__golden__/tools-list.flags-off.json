@@ -459,7 +459,7 @@
 	{
 		"name": "complete_supply_list",
 		"title": "Complete Supply List",
-		"description": "Dock bought Supply Items from the Live list into Cargo and remove them from the list (all bought items, or only itemIds). Each item merges into its linked Cargo item, else a Cargo line with the same name, else the same food in the same unit family; otherwise a new Cargo line is created. Each item reports matchedBy (linked_item, exact_name, contained_name, similar_name, or null when created) and mergedInto or created {id, name}; new lines carry nutritionOutcome. USDA nutrition for new lines is looked up after the dock (nutritionOutcome.status pending with a nutrition_pending warning); read the line again with get_cargo_item for the result. Idempotent: the reply carries operationKey (yours, or one derived from itemIds); a retry with the same operationKey, or the same itemIds, returns the first reply with replayed:true and docks nothing again. On timeout_ambiguous, retry with that operationKey. Destructive: needs confirm:true after the person agrees.",
+		"description": "Dock bought Supply Items from the Live list into Cargo and remove them from the list (all bought items, or only itemIds). Each item merges into its linked Cargo item, else a Cargo line with the same name, else the same food in the same unit family; otherwise a new Cargo line is created. Each item reports matchedBy (linked_item, exact_name, contained_name, similar_name, or null when created) and mergedInto or created {id, name}; new lines carry nutritionOutcome. USDA nutrition for new lines is looked up after the dock (nutritionOutcome.status pending with a nutrition_pending warning); read the line again with get_cargo_item for the result. Idempotent: the reply carries operationKey (yours, or one derived from itemIds); a retry with the same operationKey, or the same itemIds, returns the first reply with replayed:true and docks nothing again. On timeout_ambiguous, retry with that operationKey. supplyResyncFailed:true means the dock went through but Supply was not refreshed: follow its recoveryHint. Destructive: needs confirm:true after the person agrees.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -597,7 +597,7 @@
 	{
 		"name": "create_meal",
 		"title": "Create Meal",
-		"description": "Create a Meal in the Galley from a complete structured Meal (Ingredients, directions, servings). No credits. For a link, read the page or caption yourself and pass the structured Meal; Copilot users should use Galley Import.",
+		"description": "Create a Meal in the Galley from a complete structured Meal (Ingredients, directions, servings). No credits. For a link, read the page or caption yourself and pass the structured Meal; Copilot users should use Galley Import. Confirm any nutritionWarnings with the person.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -993,7 +993,7 @@
 	{
 		"name": "get_meal_plan",
 		"title": "Get Manifest",
-		"description": "The Manifest: scheduled Meals by date and slot for days (defaults to 7, max 14) from startDate (default the kitchen's today, or today UTC without a zone). status is planned or cooked. Cooking is not eating. gramsPerServing (when known) converts plated grams for log_manifest_intake; never invent it. With nutrition read scope and consent, entries include the caller's personalIntake and loggedByYou.",
+		"description": "The Manifest: scheduled Meals by date and slot for days (defaults to 7, max 14) from startDate (default the kitchen's today, or today UTC without a zone). status is planned or cooked. Cooking is not eating. gramsPerServing (the Meal's total mass ÷ its servings, when known) converts plated grams for log_manifest_intake; never invent it. energyKcalPerServing is kcal per one of those servings. With nutrition read scope and consent, entries include the caller's personalIntake and loggedByYou.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -2111,7 +2111,7 @@
 	{
 		"name": "update_meal",
 		"title": "Update Meal",
-		"description": "Update a Galley Meal: pass the complete meal object with id (from get_meal). nutritionOverride sets per-serving values yourself; null returns to totals computed from Ingredients. The reply has nutrition.source: meal_override, computed, or null while computing.",
+		"description": "Update a Galley Meal: pass the complete meal object with id (from get_meal). nutritionOverride sets per-serving values yourself; null returns to totals computed from Ingredients. The reply has nutrition.source: meal_override, computed, or null while computing. Confirm any nutritionWarnings with the person.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {

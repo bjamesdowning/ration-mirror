@@ -749,6 +749,42 @@ describe("MCP tools", () => {
 			expect(getWeekEntries).not.toHaveBeenCalled();
 		});
 
+		it("gives gramsPerServing and per-serving kcal per entry (v1.13.1 finding 6)", async () => {
+			vi.mocked(getMealPlan).mockResolvedValueOnce({
+				id: "plan-1",
+				name: "Meal Plan",
+				organizationId: "org-test-123",
+			} as never);
+			vi.mocked(getWeekEntries).mockResolvedValueOnce([
+				{
+					id: "entry-1",
+					planId: "plan-1",
+					mealId: "meal-1",
+					date: "2026-03-07",
+					slotType: "dinner",
+					orderIndex: 0,
+					servingsOverride: 4,
+					notes: null,
+					consumedAt: null,
+					createdAt: new Date(),
+					mealName: "Soup",
+					mealServings: 3,
+					mealType: "recipe",
+					// recipeMassG 800 ÷ 3 Meal servings, as getWeekEntries derives it.
+					gramsPerServing: 800 / 3,
+					mealEnergyKcalPerServing: 412.4,
+				},
+			] as never);
+			const data = parseOk(
+				await getToolHandler(makeServer(), "get_meal_plan")({}),
+			);
+			expect(data.entries[0]).toMatchObject({
+				servings: 4,
+				gramsPerServing: 266.7,
+				energyKcalPerServing: 412,
+			});
+		});
+
 		it("returns plan and entries when plan exists", async () => {
 			const mockPlan = {
 				id: "plan-1",
@@ -2029,6 +2065,69 @@ describe("MCP tools", () => {
 	});
 
 	describe("create_meal", () => {
+		const partialNutrition = {
+			perServing: {
+				energyKcal: 300,
+				proteinG: 10,
+				fatG: 5,
+				carbsG: 40,
+				fiberG: 4,
+			},
+			coverage: 1,
+			attributions: [
+				{
+					ingredientName: "flour",
+					grams: 250,
+					contribution: { energyKcal: 200, fiberG: 4 },
+				},
+				{
+					ingredientName: "blueberries",
+					grams: 100,
+					contribution: { energyKcal: 100, fiberG: null },
+				},
+			],
+		};
+
+		it("returns nutritionWarnings like get_meal (v1.13.1 finding 5)", async () => {
+			vi.mocked(createMeal).mockResolvedValueOnce({
+				id: "new-meal-id",
+				name: "Pancakes",
+				servings: 2,
+				ingredients: [
+					{ ingredientName: "flour", quantity: 250, unit: "g", orderIndex: 0 },
+					{
+						ingredientName: "blueberries",
+						quantity: 100,
+						unit: "g",
+						orderIndex: 1,
+					},
+				],
+				tags: [],
+				nutrition: partialNutrition,
+				nutritionStatus: "current",
+			} as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(
+					server,
+					"create_meal",
+				)({
+					meal: {
+						name: "Pancakes",
+						servings: 2,
+						ingredients: [
+							{ ingredientName: "flour", quantity: 250, unit: "g" },
+							{ ingredientName: "blueberries", quantity: 100, unit: "g" },
+						],
+					},
+				}),
+			);
+			const codes = (data.nutritionWarnings as Array<{ code: string }>).map(
+				(w) => w.code,
+			);
+			expect(codes).toContain("partial_micronutrients");
+		});
+
 		it("blocks when rate limited", async () => {
 			vi.mocked(checkRateLimit).mockResolvedValueOnce(RATE_BLOCKED);
 			const server = makeServer();
@@ -3518,6 +3617,74 @@ describe("MCP tools", () => {
 	});
 
 	describe("update_meal", () => {
+		const partialNutrition = {
+			perServing: {
+				energyKcal: 300,
+				proteinG: 10,
+				fatG: 5,
+				carbsG: 40,
+				fiberG: 4,
+			},
+			coverage: 1,
+			attributions: [
+				{
+					ingredientName: "flour",
+					grams: 250,
+					contribution: { energyKcal: 200, fiberG: 4 },
+				},
+				{
+					ingredientName: "blueberries",
+					grams: 100,
+					contribution: { energyKcal: 100, fiberG: null },
+				},
+			],
+		};
+
+		it("returns nutritionWarnings like get_meal (v1.13.1 finding 5)", async () => {
+			const mealId = "550e8400-e29b-41d4-a716-446655440009";
+			vi.mocked(updateMeal).mockResolvedValueOnce({
+				id: mealId,
+				name: "pancakes",
+				domain: "food",
+				description: null,
+				servings: 2,
+				ingredients: [
+					{ ingredientName: "flour", quantity: 250, unit: "g", orderIndex: 0 },
+					{
+						ingredientName: "blueberries",
+						quantity: 100,
+						unit: "g",
+						orderIndex: 1,
+					},
+				],
+				tags: [],
+				nutrition: partialNutrition,
+				nutritionStatus: "current",
+			} as never);
+			const server = makeServer();
+			const data = parseOk(
+				await getToolHandler(
+					server,
+					"update_meal",
+				)({
+					meal: {
+						id: mealId,
+						name: "pancakes",
+						domain: "food",
+						ingredients: [
+							{ ingredientName: "flour", quantity: 250, unit: "g" },
+							{ ingredientName: "blueberries", quantity: 100, unit: "g" },
+						],
+						tags: [],
+					},
+				}),
+			);
+			const codes = (data.nutritionWarnings as Array<{ code: string }>).map(
+				(w) => w.code,
+			);
+			expect(codes).toContain("partial_micronutrients");
+		});
+
 		it("blocks when rate limited", async () => {
 			vi.mocked(checkRateLimit).mockResolvedValueOnce(RATE_BLOCKED);
 			const server = makeServer();

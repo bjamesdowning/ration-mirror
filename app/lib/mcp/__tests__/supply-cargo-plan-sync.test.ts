@@ -209,4 +209,40 @@ describe("MCP supply sync cargo plan lines", () => {
 			{ itemIds: undefined },
 		);
 	});
+
+	it.each([
+		[true, true],
+		[false, false],
+	])(
+		"supplyResyncFailed %s: recoveryHint present %s (v1.13.1 finding 4)",
+		async (failed, hinted) => {
+			const { completeSupplyList, ensureSupplyList } = await import(
+				"~/lib/supply.server"
+			);
+			const { SUPPLY_RESYNC_RECOVERY_HINT, createSupplyToolDefs } =
+				await import("../tools/supply");
+			vi.mocked(ensureSupplyList).mockResolvedValue({ id: "list-1" } as never);
+			vi.mocked(completeSupplyList).mockResolvedValue({
+				docked: 1,
+				...(failed ? { supplyResyncFailed: true } : {}),
+			} as never);
+			const complete = createSupplyToolDefs(toolEnv).find(
+				(tool) => tool.name === "complete_supply_list",
+			);
+			if (!complete) throw new Error("expected complete_supply_list");
+			const envelope = await complete.handler(ctx as never, { confirm: true });
+			if (!envelope.ok) throw new Error("expected ok");
+			const data = envelope.data as Record<string, unknown>;
+			expect(data.docked).toBe(1);
+			if (hinted) {
+				expect(data).toMatchObject({
+					supplyResyncFailed: true,
+					recoveryHint: SUPPLY_RESYNC_RECOVERY_HINT,
+				});
+			} else {
+				expect(data).not.toHaveProperty("recoveryHint");
+				expect(data).not.toHaveProperty("supplyResyncFailed");
+			}
+		},
+	);
 });

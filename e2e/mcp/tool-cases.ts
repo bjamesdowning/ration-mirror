@@ -343,6 +343,15 @@ export const TOOL_CASES: ToolCase[] = [
 			expect((meal.nutritionWarnings as Warning[])[0]?.message).toContain(
 				"carrots",
 			);
+			// v1.13.1 finding 7: attribution units are named.
+			const [lentils] = record(meal.nutrition).attributions as Row[];
+			expect(lentils).toMatchObject({
+				ingredientName: "red lentils",
+				gramsInRecipe: 200,
+				contributionPerServing: { energyKcal: 420 },
+			});
+			expect(lentils).not.toHaveProperty("contribution");
+			expect(lentils).not.toHaveProperty("grams");
 		},
 	},
 	{
@@ -352,6 +361,13 @@ export const TOOL_CASES: ToolCase[] = [
 		maxBytes: 2_500,
 		check: (data) => {
 			expect(JSON.stringify(data)).toContain("E2E lentil soup");
+			// v1.13.1 finding 6: seeded recipeMassG 800 ÷ 2 servings, and the
+			// seeded per-serving kcal (420).
+			const soup = (record(data).entries as Row[]).find(
+				(entry) => entry.mealName === "E2E lentil soup",
+			);
+			expect(soup?.gramsPerServing).toBe(400);
+			expect(soup?.energyKcalPerServing).toBe(420);
 		},
 	},
 	{
@@ -1295,6 +1311,61 @@ export const TOOL_CASES: ToolCase[] = [
 			expect(record(data)).toHaveProperty("nutrition");
 			const nutrition = record(data).nutrition as Row | null;
 			expect(nutrition?.source).not.toBe("meal_override");
+		},
+	},
+	// v1.13.1 finding 5: update_meal returns the warnings get_meal would.
+	{
+		id: "update_meal:nutrition-warnings",
+		tool: "update_meal",
+		freshRateWindow: true,
+		args: (ctx) => ({
+			meal: {
+				id: ctx.ids.mealPancakesId,
+				name: "E2E pancakes",
+				domain: "food",
+				servings: 1,
+				ingredients: [
+					{ ingredientName: "flour", quantity: 250, unit: "g" },
+					{ ingredientName: "whole milk", quantity: 300, unit: "ml" },
+				],
+				tags: [],
+			},
+			nutritionOverride: {
+				energyKcal: 2400,
+				proteinG: 60,
+				fatG: 80,
+				carbsG: 360,
+			},
+		}),
+		maxBytes: 3_000,
+		check: (data) => {
+			expect(warningCodes(record(data))).toContain(
+				"servings_default_high_kcal",
+			);
+		},
+	},
+	{
+		id: "update_meal:nutrition-warnings-reset",
+		tool: "update_meal",
+		args: (ctx) => ({
+			meal: {
+				id: ctx.ids.mealPancakesId,
+				name: "E2E pancakes",
+				domain: "food",
+				servings: 4,
+				ingredients: [
+					{ ingredientName: "flour", quantity: 250, unit: "g" },
+					{ ingredientName: "whole milk", quantity: 300, unit: "ml" },
+				],
+				tags: [],
+			},
+			nutritionOverride: null,
+		}),
+		maxBytes: 3_000,
+		check: (data) => {
+			expect(warningCodes(record(data))).not.toContain(
+				"servings_default_high_kcal",
+			);
 		},
 	},
 	// 1.11.49 live-check gap 4: "120" was silently coerced to 120.

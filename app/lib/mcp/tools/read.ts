@@ -790,7 +790,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "get_meal_plan",
 			description:
-				"The Manifest: scheduled Meals by date and slot for days (defaults to 7, max 14) from startDate (default the kitchen's today, or today UTC without a zone). status is planned or cooked. Cooking is not eating. gramsPerServing (when known) converts plated grams for log_manifest_intake; never invent it. With nutrition read scope and consent, entries include the caller's personalIntake and loggedByYou.",
+				"The Manifest: scheduled Meals by date and slot for days (defaults to 7, max 14) from startDate (default the kitchen's today, or today UTC without a zone). status is planned or cooked. Cooking is not eating. gramsPerServing (the Meal's total mass ÷ its servings, when known) converts plated grams for log_manifest_intake; never invent it. energyKcalPerServing is kcal per one of those servings. With nutrition read scope and consent, entries include the caller's personalIntake and loggedByYou.",
 			inputSchema: z.object({
 				startDate: z
 					.string()
@@ -852,7 +852,10 @@ export function createReadToolDefs(env: McpToolsEnv) {
 						mealId: e.mealId,
 						mealName: e.mealName,
 						servings: e.servingsOverride ?? e.mealServings,
-						gramsPerServing: e.gramsPerServing ?? null,
+						// v1.13.1 finding 6: recipeMassG ÷ the Meal's servings, and
+						// kcal for one of those servings.
+						gramsPerServing: roundOrNull(e.gramsPerServing, 1),
+						energyKcalPerServing: roundOrNull(e.mealEnergyKcalPerServing, 0),
 						notes: e.notes,
 						consumedAt: manifestTimestampIso(e.consumedAt),
 						cookedAt: manifestTimestampIso(e.cookedAt),
@@ -1262,6 +1265,16 @@ export function createReadToolDefs(env: McpToolsEnv) {
 			},
 		}),
 	];
+}
+
+/** A finite number rounded to `decimals`, else null. */
+function roundOrNull(
+	value: number | null | undefined,
+	decimals: number,
+): number | null {
+	if (value == null || !Number.isFinite(value)) return null;
+	const factor = 10 ** decimals;
+	return Math.round(value * factor) / factor;
 }
 
 export function registerReadTools(server: McpServer, env: McpToolsEnv): void {

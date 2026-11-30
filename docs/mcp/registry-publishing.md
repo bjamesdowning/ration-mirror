@@ -16,7 +16,7 @@ These are served by the code and need no publishing step.
 |---|---|---|
 | `https://mcp.ration.mayutic.com/mcp/server-card` | `application/mcp-server-card+json` | SEP-2127 server card: `$schema` `https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json`, `name` `com.mayutic.ration/mcp`, `version` = `MCP_SERVER_VERSION`, one `streamable-http` remote. No tools, resources or prompts: clients list those at runtime. |
 | `https://ration.mayutic.com/.well-known/ai-catalog.json` (also on the MCP host) | `application/ai-catalog+json` | `specVersion` `1.0`, one entry: identifier `urn:air:ration.mayutic.com:mcp:ration`, type `application/mcp-server-card+json`, `url` the card above. |
-| `/.well-known/mcp/server-card.json` (both hosts) | `application/json` | The older card, kept for existing readers. Since 1.13.0 it carries no tool list; `toolsList.fingerprint` stays. |
+| `/.well-known/mcp/server-card.json` (both hosts) | `application/json` | The older card, kept for existing readers. Since 1.13.0 it carries no tool list; `toolsList.fingerprint` stays. Since 1.13.1 the fingerprint is `TOOLS_LIST_HASH` (`app/lib/mcp/tools-list-hash.ts`), a build-time hash of the full published tools/list with flags off and on plus the server version, the same value as `get_context` `versions.toolsList`; `tools-fingerprint.test.ts` fails until it is updated after a tools/list change. |
 
 All three are public, need no auth, send `Access-Control-Allow-Origin: *` and `Cache-Control: public, max-age=3600`. The card is built by `buildSep2127ServerCard` and the catalog by `buildAiCatalog` in `app/lib/agent-readiness.ts`.
 

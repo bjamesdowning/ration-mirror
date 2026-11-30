@@ -526,3 +526,76 @@ describe("pending dock nutrition (Chef 1.12.1 F1/F2)", () => {
 		});
 	});
 });
+
+describe("partial micronutrient totals (carry-over item 5)", () => {
+	const attribution = (contribution: Record<string, number | null>) => ({
+		ingredientIndex: 0,
+		ingredientName: "x",
+		fdcId: null,
+		source: "usda",
+		grams: 100,
+		contribution,
+	});
+
+	it("flags fibre and sodium summed from only some Ingredients", () => {
+		const warnings = mealNutritionWarnings({
+			nutrition: {
+				perServing: { energyKcal: 300, fiberG: 4, sodiumMg: 200 },
+				coverage: 1,
+				attributions: [
+					attribution({ energyKcal: 100, fiberG: 4, sodiumMg: 200 }),
+					attribution({ energyKcal: 100, fiberG: null, sodiumMg: null }),
+					attribution({ energyKcal: 100, fiberG: 0, sodiumMg: null }),
+				],
+			},
+			nutritionStatus: "current",
+			servings: 2,
+		});
+		const partial = warnings.find((w) => w.code === "partial_micronutrients");
+		expect(partial?.message).toBe(
+			"Only some matched Ingredients have fibre (2 of 3) or sodium (1 of 3), so those totals are likely too low.",
+		);
+	});
+
+	it("says nothing when every Ingredient knows them, or none does", () => {
+		for (const attributions of [
+			[
+				attribution({ fiberG: 1, sodiumMg: 5 }),
+				attribution({ fiberG: 2, sodiumMg: 0 }),
+			],
+			[attribution({ fiberG: null }), attribution({ fiberG: null })],
+		]) {
+			const warnings = mealNutritionWarnings({
+				nutrition: {
+					perServing: {
+						energyKcal: 300,
+						fiberG: attributions[0]?.contribution.fiberG ? 3 : null,
+					},
+					coverage: 1,
+					attributions,
+				},
+				nutritionStatus: "current",
+				servings: 2,
+			});
+			expect(warnings.map((w) => w.code)).not.toContain(
+				"partial_micronutrients",
+			);
+		}
+	});
+
+	it("skips a hand-set Meal override and a stale snapshot", () => {
+		const nutrition = {
+			perServing: { energyKcal: 300, fiberG: 4 },
+			coverage: 1,
+			attributions: [attribution({ fiberG: 4 }), attribution({ fiberG: null })],
+		};
+		for (const input of [
+			{ nutrition: { ...nutrition, source: "user_override" } },
+			{ nutrition, nutritionStatus: "pending" },
+		]) {
+			expect(
+				mealNutritionWarnings({ ...input, servings: 2 }).map((w) => w.code),
+			).not.toContain("partial_micronutrients");
+		}
+	});
+});

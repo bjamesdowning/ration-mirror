@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MCP_TOOL_GROUPS } from "~/lib/agent-readiness";
 import { createMockEnv } from "~/test/helpers/mock-env";
@@ -550,6 +550,34 @@ describe("MCP tools", () => {
 			const env = parseEnvelope(result);
 			expect(env.data[0].expiresAt).toBe("2026-11-27T00:00:00.000Z");
 			expect(result.content[0]?.text).not.toContain("organizationId");
+		});
+
+		it("includes the serving block, as get_cargo_item does (carry-over item 4)", async () => {
+			vi.mocked(getCargoPage).mockResolvedValueOnce({
+				items: [
+					{
+						...milkRow,
+						id: "c-oats",
+						name: "rolled oats",
+						quantity: 500,
+						unit: "g",
+						nutrition: {
+							source: "usda",
+							per100g: { energyKcal: 380, proteinG: 13, fatG: 7, carbG: 68 },
+							perServing: null,
+						},
+					},
+				],
+				nextCursor: null,
+			} as never);
+			const server = makeServer();
+			const env = parseEnvelope(
+				await getToolHandler(server, "list_inventory")({}),
+			);
+			expect(env.data[0].nutrition).toMatchObject({
+				serving: { basis: "per_100g", grams: 100 },
+				perServing: { energyKcal: 380, proteinG: 13, fatG: 7 },
+			});
 		});
 
 		it("rejects a cursor whose date cannot be read", async () => {

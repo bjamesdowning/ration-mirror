@@ -69,6 +69,12 @@ const daysBefore = (today: string, days: number) =>
 const dayBefore = (today: string) => daysBefore(today, 1);
 
 type Warning = { code: string; message: string };
+
+/** Carry-over item 6: search_ingredients hits come highest matchScore first. */
+const expectScoreOrder = (matches: Row[]) => {
+	const scores = matches.map((row) => Number(row.matchScore));
+	expect(scores).toEqual([...scores].sort((a, b) => b - a));
+};
 const warningCodes = (row: Row | undefined) =>
 	((row?.nutritionWarnings as Warning[] | undefined) ?? []).map(
 		(warning) => warning.code,
@@ -110,6 +116,14 @@ export const TOOL_CASES: ToolCase[] = [
 			expect(String(record(context.versions).toolsList)).toMatch(
 				/^[0-9a-f]{16}$/,
 			);
+			// Carry-over item 8: notes say what to do, never a flag key.
+			const notes = context.nutritionNotes as string[];
+			expect(notes.length).toBeGreaterThan(0);
+			for (const note of notes) {
+				expect(note).not.toMatch(
+					/nutrition-(engine|manifest|goals|cook-log-split)/,
+				);
+			}
 		},
 	},
 	{
@@ -878,6 +892,30 @@ export const TOOL_CASES: ToolCase[] = [
 		},
 	},
 	{
+		id: "list_inventory:serving",
+		tool: "list_inventory",
+		args: () => ({ nameContains: "peanut butter" }),
+		maxBytes: 2_500,
+		check: (data, ctx) => {
+			// Carry-over item 4: the same serving block get_cargo_item returns.
+			const jar = rows(data).find(
+				(row) => row.id === ctx.ids.cargoPeanutButterId,
+			);
+			const fromItem = record(
+				record(ctx.data("get_cargo_item:serving-is-whole-jar")).nutrition,
+			);
+			expect(fromItem.serving).toBeTruthy();
+			expect(record(jar?.nutrition).serving).toEqual(fromItem.serving);
+			// Carry-over item 7: a per_100g basis always has perServing.
+			for (const row of rows(ctx.data("list_inventory"))) {
+				const nutrition = row.nutrition as Row | undefined;
+				if (record(nutrition?.serving ?? {}).basis === "per_100g") {
+					expect(nutrition?.perServing, String(row.name)).toBeTruthy();
+				}
+			}
+		},
+	},
+	{
 		id: "log_diary_food:big-entry",
 		tool: "log_diary_food",
 		args: (ctx) => ({
@@ -928,20 +966,24 @@ export const TOOL_CASES: ToolCase[] = [
 		maxBytes: 4_000,
 		check: (data, ctx) => {
 			const matches = record(data).matches as Row[];
-			// Chef 1.12.0 item 2: a line whose name holds every query word and
-			// agrees comes before semantic hits, even a higher-scoring one.
+			// Carry-over item 6: highest matchScore first, across reasons. The
+			// contained-name line (0.95) is still returned, and is the only
+			// cookMatch; the higher-scoring butter (0.96) disagrees by name.
+			expectScoreOrder(matches);
 			expect(matches.map((row) => row.id)).toEqual([
-				ctx.ids.cargoPeanutButterId,
 				ctx.ids.cargoButterId,
+				ctx.ids.cargoPeanutButterId,
 			]);
 			expect(matches[0]).toMatchObject({
-				cookMatch: true,
-				reason: "contained_name",
-			});
-			expect(matches[1]).toMatchObject({
 				matchScore: 0.96,
 				cookMatch: false,
+				matchType: "name_disagrees",
 				reason: "name_disagrees",
+			});
+			expect(matches[1]).toMatchObject({
+				cookMatch: true,
+				matchType: "contained_name",
+				reason: "contained_name",
 			});
 		},
 	},
@@ -1454,6 +1496,7 @@ export const TOOL_CASES: ToolCase[] = [
 				reason: "contained_name",
 				cookMatch: true,
 			});
+			expectScoreOrder(matches);
 			// Chef 1.12.1 F4: a contained_name hit is never scored 0.
 			const score = Number(matches[0]?.matchScore);
 			expect(score).toBeGreaterThanOrEqual(0.78);
@@ -1552,7 +1595,8 @@ export const TOOL_CASES: ToolCase[] = [
 			const reply = record(data);
 			expect(reply.replayed).toBe(true);
 			expect(reply.operationKey).toBe(key(42));
-			expect(reply.items).toEqual(first.items);
+			// Carry-over item 2: the first reply exactly, plus replayed.
+			expect(reply).toEqual({ ...first, replayed: true });
 		},
 	},
 	{

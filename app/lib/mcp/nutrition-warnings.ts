@@ -23,7 +23,8 @@ export type NutritionWarningCode =
 	| "per100g_energy_macro_mismatch"
 	| "low_confidence"
 	| "no_nutrition"
-	| "nutrition_pending";
+	| "nutrition_pending"
+	| "partial_micronutrients";
 
 export type NutritionWarning = { code: NutritionWarningCode; message: string };
 
@@ -342,7 +343,57 @@ export function mealNutritionWarnings(
 		}
 	}
 
+	const partial =
+		current && !override && perServing && attributions
+			? partialMicronutrients(perServing, attributions)
+			: null;
+	if (partial) warnings.push(partial);
+
 	return warnings;
+}
+
+/** Optional nutrients a Meal total may sum from only some Ingredients. */
+const PARTIAL_NUTRIENT_NAMES = {
+	fiberG: "fibre",
+	sugarG: "sugar",
+	satFatG: "saturated fat",
+	sodiumMg: "sodium",
+	saltG: "salt",
+} as const;
+
+/**
+ * Carry-over item 5: a Meal's fibre, sodium (and the other optional
+ * nutrients) are summed from the Ingredients that know them, so the total
+ * is too low when some matched Ingredients do not. Flag that instead of
+ * passing a partial number off as complete. Agent replies only; the stored
+ * total is unchanged.
+ */
+function partialMicronutrients(
+	perServing: Record<string, unknown>,
+	attributions: readonly unknown[],
+): NutritionWarning | null {
+	const contributions = attributions.map((row) =>
+		isRecord(row) && isRecord(row.contribution) ? row.contribution : null,
+	);
+	if (contributions.length === 0) return null;
+	const partial: string[] = [];
+	for (const [key, label] of Object.entries(PARTIAL_NUTRIENT_NAMES)) {
+		if (finite(perServing[key]) == null) continue;
+		const missing = contributions.filter(
+			(row) => !row || finite(row[key]) == null,
+		).length;
+		// None known means the snapshot carries no per-line detail for it.
+		if (missing > 0 && missing < contributions.length) {
+			partial.push(
+				`${label} (${contributions.length - missing} of ${contributions.length})`,
+			);
+		}
+	}
+	if (partial.length === 0) return null;
+	return {
+		code: "partial_micronutrients",
+		message: `Only some matched Ingredients have ${partial.join(" or ")}, so ${partial.length > 1 ? "those totals are" : "that total is"} likely too low.`,
+	};
 }
 
 type IngredientLines = {
@@ -716,7 +767,8 @@ export function cargoNutritionMatchQuality(
  *   g/ml item land here (perServing is the stock, `grams` its weight), as do
  *   items with no per-100 g values.
  * - per_100g (Chef 1.12.1 F7): a USDA match with no household portion.
- *   There is no perServing block; per100g is the only one, `grams` is 100.
+ *   `grams` is 100. Agents get perServing filled from per100g for this
+ *   basis (carry-over item 7); the stored snapshot is unchanged.
  * `per100g` is always the authoritative density; `grams` is the serving mass
  * when it is known. For ml / l stock, `grams` is the mass at the food's
  * density (1 l milk = 1030 g, matching per-100 g) and `ml` is the volume as
@@ -826,7 +878,8 @@ export function cargoServingBasis(
 
 /**
  * Cargo nutrition as returned to agents: the stored snapshot plus matchQuality
- * and, when perServing is set, `serving` saying what perServing covers.
+ * and `serving` saying what perServing covers. On the per_100g basis the
+ * serving is 100 g, so perServing is the per100g values (carry-over item 7).
  */
 export function agentCargoNutrition(
 	nutrition: unknown,
@@ -835,8 +888,15 @@ export function agentCargoNutrition(
 	if (!isRecord(nutrition)) return nutrition;
 	const matchQuality = cargoNutritionMatchQuality(nutrition);
 	const serving = cargoServingBasis(nutrition, stock);
+	const perServingFrom100g =
+		serving?.basis === "per_100g" &&
+		!isRecord(nutrition.perServing) &&
+		isRecord(nutrition.per100g)
+			? { perServing: { ...nutrition.per100g } }
+			: {};
 	return {
 		...nutrition,
+		...perServingFrom100g,
 		...(matchQuality ? { matchQuality } : {}),
 		...(serving ? { serving } : {}),
 	};

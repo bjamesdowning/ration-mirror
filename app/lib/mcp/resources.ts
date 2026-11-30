@@ -8,7 +8,7 @@
  * Everything here is credit-free and read-only.
  */
 
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { AGENT_API_SCOPES, MCP_TOOL_GROUPS } from "../agent-readiness";
 import { ITEM_DOMAINS } from "../domain";
 import { getInventoryImportSchema } from "../inventory-import.server";
@@ -91,13 +91,18 @@ Use quick_eat_cargo (not adjust_cargo_item). Missing pantry lines are created in
 4. Summarize what was logged (snack on Manifest, optional private intake). Not medical advice.`;
 
 export function registerResourcesAndPrompts(server: McpServer): void {
-	const sv = server as unknown as {
+	// SDK 2.x names: resource(name, uri, cb) -> registerResource with empty
+	// metadata, prompt(name, description, cb) -> registerPrompt. The listed
+	// entries are unchanged ({ uri, name } and { name, description }).
+	const sv = {
 		resource: (
 			name: string,
 			uri: string,
 			cb: () => Promise<{ contents: ResourceBody[] }>,
-		) => void;
-		prompt?: (
+		) => {
+			server.registerResource(name, uri, {}, cb);
+		},
+		prompt: (
 			name: string,
 			description: string,
 			cb: () => {
@@ -106,7 +111,9 @@ export function registerResourcesAndPrompts(server: McpServer): void {
 					content: { type: "text"; text: string };
 				}>;
 			},
-		) => void;
+		) => {
+			server.registerPrompt(name, { description }, cb);
+		},
 	};
 
 	// ── Reference resources ─────────────────────────────────────────────
@@ -184,80 +191,76 @@ export function registerResourcesAndPrompts(server: McpServer): void {
 	sv.resource("ration_guide", MCP_GUIDE_URI, async () => ({
 		contents: [markdownResource(MCP_GUIDE_URI, MCP_GUIDE_MARKDOWN)],
 	}));
+	sv.prompt(
+		"parse_receipt",
+		"Stepwise guide for parsing a receipt and submitting items to Ration via the credit-free import tools.",
+		() => ({
+			messages: [
+				{
+					role: "user",
+					content: { type: "text", text: PARSE_RECEIPT_PROMPT },
+				},
+			],
+		}),
+	);
 
-	// ── Prompts ─────────────────────────────────────────────────────────
-	if (typeof sv.prompt === "function") {
-		sv.prompt(
-			"parse_receipt",
-			"Stepwise guide for parsing a receipt and submitting items to Ration via the credit-free import tools.",
-			() => ({
-				messages: [
-					{
-						role: "user",
-						content: { type: "text", text: PARSE_RECEIPT_PROMPT },
+	sv.prompt(
+		"plan_week",
+		"Suggest a meal plan for the next 7 days that minimizes waste from expiring items.",
+		() => ({
+			messages: [
+				{
+					role: "user",
+					content: {
+						type: "text",
+						text:
+							"You are an agent helping plan meals for the next 7 days. Prefer the purpose-built path:\n" +
+							"1. Call propose_manifest_plan (uses expiring items + match_meals internally).\n" +
+							"2. Present the compact proposal and confirm with the user.\n" +
+							"3. On confirm, call commit_manifest_plan with the entries and confirm: true (optionally syncSupply: true).\n" +
+							"Fallback: get_expiring_items → match_meals → commit_manifest_plan → get_supply_list → add_supply_item.",
 					},
-				],
-			}),
-		);
+				},
+			],
+		}),
+	);
 
-		sv.prompt(
-			"plan_week",
-			"Suggest a meal plan for the next 7 days that minimizes waste from expiring items.",
-			() => ({
-				messages: [
-					{
-						role: "user",
-						content: {
-							type: "text",
-							text:
-								"You are an agent helping plan meals for the next 7 days. Prefer the purpose-built path:\n" +
-								"1. Call propose_manifest_plan (uses expiring items + match_meals internally).\n" +
-								"2. Present the compact proposal and confirm with the user.\n" +
-								"3. On confirm, call commit_manifest_plan with the entries and confirm: true (optionally syncSupply: true).\n" +
-								"Fallback: get_expiring_items → match_meals → commit_manifest_plan → get_supply_list → add_supply_item.",
-						},
-					},
-				],
-			}),
-		);
+	sv.prompt(
+		"fit_remaining_macros",
+		"Suggest cookable meals that fit remaining UTC-day calories and macros. Not medical advice.",
+		() => ({
+			messages: [
+				{
+					role: "user",
+					content: { type: "text", text: FIT_REMAINING_MACROS_PROMPT },
+				},
+			],
+		}),
+	);
 
-		sv.prompt(
-			"fit_remaining_macros",
-			"Suggest cookable meals that fit remaining UTC-day calories and macros. Not medical advice.",
-			() => ({
-				messages: [
-					{
-						role: "user",
-						content: { type: "text", text: FIT_REMAINING_MACROS_PROMPT },
-					},
-				],
-			}),
-		);
+	sv.prompt(
+		"import_recipe_from_text",
+		"Extract a structured recipe from caption or page text, then create_meal. Ration MCP does not scrape URLs.",
+		() => ({
+			messages: [
+				{
+					role: "user",
+					content: { type: "text", text: IMPORT_RECIPE_FROM_TEXT_PROMPT },
+				},
+			],
+		}),
+	);
 
-		sv.prompt(
-			"import_recipe_from_text",
-			"Extract a structured recipe from caption or page text, then create_meal. Ration MCP does not scrape URLs.",
-			() => ({
-				messages: [
-					{
-						role: "user",
-						content: { type: "text", text: IMPORT_RECIPE_FROM_TEXT_PROMPT },
-					},
-				],
-			}),
-		);
-
-		sv.prompt(
-			"quick_eat_snack",
-			"Log a personal snack via quick_eat_cargo; missing pantry lines are created then eaten.",
-			() => ({
-				messages: [
-					{
-						role: "user",
-						content: { type: "text", text: QUICK_EAT_SNACK_PROMPT },
-					},
-				],
-			}),
-		);
-	}
+	sv.prompt(
+		"quick_eat_snack",
+		"Log a personal snack via quick_eat_cargo; missing pantry lines are created then eaten.",
+		() => ({
+			messages: [
+				{
+					role: "user",
+					content: { type: "text", text: QUICK_EAT_SNACK_PROMPT },
+				},
+			],
+		}),
+	);
 }

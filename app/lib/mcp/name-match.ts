@@ -331,10 +331,16 @@ export type IngredientSearchReason =
 	| "name_disagrees"
 	| "below_cook_threshold";
 
-export type RankedIngredientHit<T> = T & {
+type RankedHitBase<T> = T & {
 	matchScore: number;
 	cookMatch: boolean;
+	/** Same as `matchType`; kept so older clients keep working. */
 	reason: IngredientSearchReason;
+};
+
+export type RankedIngredientHit<T> = RankedHitBase<T> & {
+	/** Why the hit is here (carry-over item 6: the canonical name). */
+	matchType: IngredientSearchReason;
 };
 
 /**
@@ -342,7 +348,9 @@ export type RankedIngredientHit<T> = T & {
  * `contained` rows that agree by name (no vector needed), then semantic hits
  * by score (highest first). cookMatch needs both the cook
  * threshold and name agreement (`stockNamesAgree`), so "rice" never reports
- * "Rice vinegar" as a cook match. Each hit carries the reason.
+ * "Rice vinegar" as a cook match. That order picks the topK; the reply is
+ * then sorted by matchScore, highest first. Each hit carries `matchType`
+ * and its older alias `reason`.
  */
 export function rankIngredientSearchHits<
 	T extends { id: string; name: string },
@@ -354,7 +362,7 @@ export function rankIngredientSearchHits<
 	cookThreshold: number = STOCK_NAME_MATCH_THRESHOLD,
 	contained: ReadonlyArray<T> = [],
 ): Array<RankedIngredientHit<T>> {
-	const out: Array<RankedIngredientHit<T>> = [];
+	const out: Array<RankedHitBase<T>> = [];
 	const taken = new Set<string>();
 	if (exact) {
 		out.push({
@@ -406,5 +414,10 @@ export function rankIngredientSearchHits<
 			reason,
 		});
 	}
-	return out.slice(0, topK);
+	// Carry-over item 6: pick the topK in the order above, so an exact or
+	// contained-name row is never pushed out by a vector hit, then return
+	// them highest matchScore first (ties keep that order).
+	return sortByScoreDesc(
+		out.slice(0, topK).map((hit) => ({ hit, score: hit.matchScore })),
+	).map(({ hit }) => ({ ...hit, matchType: hit.reason }));
 }

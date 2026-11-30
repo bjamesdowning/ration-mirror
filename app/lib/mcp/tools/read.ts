@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { buildKitchenSummary } from "../../agent/kitchen-summary.server";
 import {
@@ -584,7 +584,9 @@ export function createReadToolDefs(env: McpToolsEnv) {
 					expiresAt: c.expiresAt,
 					...(includeNutrition && c.nutrition
 						? {
-								nutrition: c.nutrition,
+								// Same projection as get_cargo_item, serving block
+								// included (carry-over item 4).
+								nutrition: agentCargoNutrition(c.nutrition, c),
 								...withNutritionWarnings(cargoNutritionWarnings(c)),
 							}
 						: (missingHints.get(c.id) ?? {})),

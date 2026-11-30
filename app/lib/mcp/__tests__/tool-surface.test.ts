@@ -3,9 +3,8 @@
  * client sees from tools/list and from a bad call, read through a real
  * client so it matches the wire.
  */
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { describe, expect, it, vi } from "vitest";
 import {
 	buildMcpServerCard,
@@ -217,23 +216,22 @@ describe("invalid arguments (#17)", () => {
 	});
 });
 
-describe("server card (Chef 1.12.0 item 5)", () => {
-	it("lists every registered tool", async () => {
+describe("tool names drift (Chef 1.12.0 item 5, #24)", () => {
+	it("MCP_ALL_TOOL_NAMES matches the registry; the card lists no tools", async () => {
 		const server = new McpServer({ name: "card", version: "0" });
 		await registerTools(server, allOn);
 		const registered = Object.keys(
 			(server as unknown as { _registeredTools: Record<string, unknown> })
 				._registeredTools,
 		).sort();
+		// #24: the card no longer lists tools; MCP_ALL_TOOL_NAMES (docs,
+		// OpenAPI, the capabilities resource) must still match the registry.
 		const card = buildMcpServerCard(
 			new Request(
 				"https://ration.mayutic.com/.well-known/mcp/server-card.json",
 			),
 		);
-		const cardTools = card.capabilities.tools.flatMap((group) => [
-			...group.tools,
-		]);
-		expect([...cardTools].sort()).toEqual(registered);
+		expect(card.capabilities).not.toHaveProperty("tools");
 		expect([...MCP_ALL_TOOL_NAMES].sort()).toEqual(registered);
 		expect(
 			MCP_TOOL_GROUPS.some((g) =>

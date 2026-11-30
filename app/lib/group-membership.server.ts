@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "~/db/schema";
+import { deleteMembershipApiKeys } from "~/lib/api-key-revoke.server";
 import {
 	isPersonalOrganization,
 	PERSONAL_GROUP_LEAVE_MESSAGE,
@@ -132,6 +133,8 @@ export async function removeGroupMember(input: {
 					eq(schema.member.organizationId, organizationId),
 				),
 			),
+		// #2: their API keys for this kitchen stop with the membership.
+		deleteMembershipApiKeys(db, targetMembership.userId, organizationId),
 		db
 			.update(schema.session)
 			.set({ activeOrganizationId: null })
@@ -227,6 +230,8 @@ export async function leaveGroup(input: {
 					eq(schema.member.organizationId, organizationId),
 				),
 			),
+		// #2: their API keys for this kitchen stop with the membership.
+		deleteMembershipApiKeys(db, userId, organizationId),
 		db
 			.update(schema.session)
 			.set({ activeOrganizationId: null })

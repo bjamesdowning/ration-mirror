@@ -191,31 +191,35 @@ export function buildGetContextCapabilities(
 	};
 }
 
-/** Human-readable notes for get_context when nutrition flags are on. */
+/**
+ * Human-readable notes for get_context when nutrition flags are on.
+ * Carry-over item 8: agent-facing text names what the person can do, never
+ * the flag keys behind it.
+ */
 export function buildNutritionCapabilityNotes(
 	flags: NutritionCapabilityFlags,
 ): string[] {
 	const notes: string[] = [];
 	if (flags.engine) {
 		notes.push(
-			"nutrition-engine: Cargo/meal nutrition snapshots; USDA auto-resolve on add when override omitted.",
+			"Nutrition: Cargo and Meal nutrition snapshots; adding Cargo without nutrition looks it up in USDA.",
 		);
 	}
 	if (flags.cookLogSplit) {
 		notes.push(
-			"nutrition-cook-log-split: Cook with cook_manifest_entries or consume_meal (Galley bridge) — never logs personal intake. Eat separately with log_manifest_intake after consent (servings 0.01–100, or amount+unit g/oz when gramsPerServing is present). Personal snacks: quick_eat_cargo. consume_manifest_entries is refused while split is on.",
+			"Cook and Eat are separate: cook with cook_manifest_entries or consume_meal (Galley bridge), which never log personal intake. Eat separately with log_manifest_intake after consent (servings 0.01–100, or amount+unit g/oz when gramsPerServing is present). Personal snacks: quick_eat_cargo. consume_manifest_entries is refused here.",
 		);
 	}
 	if (flags.manifest) {
 		notes.push(
 			flags.cookLogSplit
-				? "nutrition-manifest: log_manifest_intake / clear_manifest_intake for private plate-up; list_nutrition_intakes + get_nutrition_summary for history."
-				: "nutrition-manifest: legacy consume_manifest_entries deducts Cargo and does not log intake. logNutrition is ignored. Personal intake uses log_manifest_intake when cook-log-split is on.",
+				? "Personal intake: log_manifest_intake / clear_manifest_intake for a private plate-up; list_nutrition_intakes + get_nutrition_summary for history."
+				: "Manifest: consume_manifest_entries deducts Cargo and does not log intake; logNutrition is ignored. Personal intake logging is not available here.",
 		);
 	}
 	if (flags.goals) {
 		notes.push(
-			"nutrition-goals: get_nutrition_summary, list_nutrition_intakes, and set/clear_nutrition_goal (not medical advice).",
+			"Nutrition goals: get_nutrition_summary, list_nutrition_intakes, and set/clear_nutrition_goal (not medical advice).",
 		);
 	}
 	return notes;

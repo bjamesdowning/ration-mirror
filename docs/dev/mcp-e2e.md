@@ -37,6 +37,7 @@ Worker vars: `RATION_ENV=development`, `MCP_OAUTH_ENABLED=false` (API key auth o
 | `e2e/mcp/harness.ts` | `McpTestClient` (JSON and SSE replies, session header) and the shared checks: `findDeniedKeys`, `findBadTimestamps`, `envelopeOf`. |
 | `e2e/mcp/tool-cases.ts` | One entry per `tools/call`. |
 | `e2e/mcp/mcp-tools.mcp-e2e.ts` | Transport tests (401s, `initialize`, `tools/list`) and the runner for `TOOL_CASES`. |
+| `e2e/mcp/modern-client.mcp-e2e.ts` | The 2026-07-28 lane: raw HTTP for `server/discover` without credentials, 401s, `resultType`, cache hints and 405 on GET/DELETE; the SEP-2127 server card and `ai-catalog.json`; and the official `@modelcontextprotocol/client` pinned to 2026-07-28 for `tools/list`, `tools/call` and the confirm form (decline, accept, `confirm:true`). Read-only or no-effect calls only. |
 
 ## What every tool case checks
 

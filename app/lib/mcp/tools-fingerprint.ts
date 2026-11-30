@@ -8,13 +8,7 @@
  * `toolsListFingerprint` let a client (or a person) see that its cached list
  * is stale: if the fingerprint differs from the one it cached, list again.
  */
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type {
-	JsonSchemaValidator,
-	jsonSchemaValidator,
-} from "@modelcontextprotocol/sdk/validation/types.js";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import type { McpToolContext } from "./auth";
 import { registerTools } from "./tools";
 
@@ -62,17 +56,20 @@ export async function fingerprintToolsList(
 		.join("");
 }
 
-const PASS_THROUGH_VALIDATOR: jsonSchemaValidator = {
-	getValidator<T>(): JsonSchemaValidator<T> {
-		return (input) => ({
-			valid: true,
-			data: input as T,
-			errorMessage: undefined,
-		});
-	},
+type RpcReply = {
+	id?: number | string;
+	result?: { tools?: ListedTool[] };
+	error?: { message: string };
 };
 
-/** The tools/list reply this env would get, read through a real MCP client. */
+/**
+ * The tools/list reply this env would get: a real server answering a
+ * 2025-era `initialize` + `tools/list` over an in-memory transport, so the
+ * list passes through the same wire encoding a client sees. Raw JSON-RPC, not
+ * an SDK client: the client package is a test-only dependency, and its
+ * default output-schema validator compiles with `new Function`, which workerd
+ * refuses.
+ */
 export async function listToolsForEnv(
 	env: Cloudflare.Env & { __mcp: McpToolContext },
 ): Promise<ListedTool[]> {
@@ -80,19 +77,38 @@ export async function listToolsForEnv(
 	await registerTools(server, env);
 	const [serverSide, clientSide] = InMemoryTransport.createLinkedPair();
 	await server.connect(serverSide);
-	// The default validator compiles output schemas with Ajv (`new Function`),
-	// which workerd refuses. The fingerprint only reads the list, so it skips
-	// validation.
-	const client = new Client(
-		{ name: "ration-fingerprint", version: "0" },
-		{ jsonSchemaValidator: PASS_THROUGH_VALIDATOR },
-	);
+	const waiting = new Map<number, (reply: RpcReply) => void>();
+	clientSide.onmessage = (message) => {
+		const reply = message as RpcReply;
+		if (typeof reply.id === "number") waiting.get(reply.id)?.(reply);
+	};
+	await clientSide.start();
+	const request = (
+		id: number,
+		method: string,
+		params: Record<string, unknown>,
+	) =>
+		new Promise<RpcReply>((resolve) => {
+			waiting.set(id, resolve);
+			void clientSide.send({ jsonrpc: "2.0", id, method, params });
+		});
 	try {
-		await client.connect(clientSide);
-		const { tools } = await client.listTools();
-		return tools;
+		await request(1, "initialize", {
+			protocolVersion: "2025-06-18",
+			capabilities: {},
+			clientInfo: { name: "ration-fingerprint", version: "0" },
+		});
+		await clientSide.send({
+			jsonrpc: "2.0",
+			method: "notifications/initialized",
+		});
+		const reply = await request(2, "tools/list", {});
+		if (!reply.result?.tools) {
+			throw new Error(reply.error?.message ?? "tools/list failed");
+		}
+		return reply.result.tools;
 	} finally {
-		await client.close();
+		await server.close();
 	}
 }
 

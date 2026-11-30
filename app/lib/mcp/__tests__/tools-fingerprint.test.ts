@@ -1,8 +1,8 @@
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
 import { buildMcpServerCard } from "~/lib/agent-readiness";
+import { MCP_DISCOVER_CAPABILITIES } from "../constants";
 import { registerTools } from "../tools";
 import {
 	fingerprintToolsList,
@@ -31,6 +31,8 @@ describe("tools/list freshness", () => {
 		expect(client.getServerCapabilities()?.tools).toMatchObject({
 			listChanged: true,
 		});
+		// The unauthenticated server/discover answer declares the same set.
+		expect(client.getServerCapabilities()).toEqual(MCP_DISCOVER_CAPABILITIES);
 		await client.close();
 	});
 

@@ -6,9 +6,8 @@
  * Output schemas get the same `$ref` / `$defs` / `definitions` / `allOf` ban;
  * their only unions are nullable envelopes (`[object, null]`).
  */
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { describe, expect, it } from "vitest";
 import { registerTools } from "../tools";
 

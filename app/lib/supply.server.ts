@@ -2874,13 +2874,39 @@ export async function completeSupplyList(
 		});
 	}
 
-	return {
+	const reply = {
 		...dockedReply(results, wanted ? skippedItemIds : null),
 		cargoSelectionsCleared: reconcileResult.cargoSelectionsCleared,
 		cargoSelectionsReduced: reconcileResult.cargoSelectionsReduced,
 		...(supplyResyncFailed ? { supplyResyncFailed: true } : {}),
 		...keyFields,
 	};
+
+	// 5. Store the whole reply for replays (carry-over item 2). The row was
+	// written in the dock batch before reconcile ran; this adds the
+	// reconcile counts. It stays a superset of the batch's JSON, so older
+	// code still reads it. If this write fails, a replay returns the batch's
+	// copy.
+	if (operationKey) {
+		try {
+			await d1
+				.update(supplyOperation)
+				.set({ resultJson: JSON.stringify(reply) })
+				.where(
+					and(
+						eq(supplyOperation.organizationId, organizationId),
+						eq(supplyOperation.operationId, dockOperationId(operationKey)),
+						eq(supplyOperation.operationType, DOCK_OPERATION_TYPE),
+					),
+				);
+		} catch (error) {
+			log.error("[Supply] storing the dock reply for replays failed", {
+				error: String(error),
+			});
+		}
+	}
+
+	return reply;
 }
 
 /** Rows per claim insert: 7 columns each, under D1's 100 bound parameters. */
@@ -2897,20 +2923,24 @@ function dockedReply(results: DockSummary, skippedItemIds: string[] | null) {
 	};
 }
 
-/** The first reply for this key; the docked lines were not docked again. */
+/**
+ * The first reply for this key, exactly as it was sent, plus
+ * `replayed: true` (carry-over item 2). Nothing was docked again.
+ */
 function dockReplayResult(
 	stored: Record<string, unknown> | null,
 	operationKey: string,
 ) {
-	return {
-		docked: 0,
-		created: 0,
-		...(stored ?? {}),
-		message:
-			"Already docked with this operationKey; nothing was docked again. This is the first reply.",
-		replayed: true as const,
-		operationKey,
-	};
+	if (!stored) {
+		return {
+			docked: 0,
+			message:
+				"Already docked with this operationKey; nothing was docked again.",
+			replayed: true as const,
+			operationKey,
+		};
+	}
+	return { ...stored, replayed: true as const, operationKey };
 }
 
 export type SupplyScanCompleteInput = {

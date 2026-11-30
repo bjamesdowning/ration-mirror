@@ -30,6 +30,7 @@ export default [
 		".well-known/mcp/server-card.json",
 		"routes/well-known.mcp.server-card.ts",
 	),
+	route(".well-known/ai-catalog.json", "routes/well-known.ai-catalog.ts"),
 	route(
 		".well-known/mcp-registry-auth",
 		"routes/well-known.mcp-registry-auth.ts",

@@ -2,6 +2,10 @@ import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { data } from "react-router";
 import * as schema from "~/db/schema";
+import {
+	deleteMembershipApiKeys,
+	roleChangeRevokesApiKeys,
+} from "~/lib/api-key-revoke.server";
 import { handleApiError } from "~/lib/error-handler";
 import { requireMobileActiveGroup } from "~/lib/mobile/auth.server";
 import { checkRateLimit, rateLimitResponse } from "~/lib/rate-limiter.server";
@@ -82,7 +86,7 @@ export async function action({ request, context, params }: Route.ActionArgs) {
 			);
 		}
 
-		await db
+		const updateRole = db
 			.update(schema.member)
 			.set({ role: newRole })
 			.where(
@@ -91,6 +95,15 @@ export async function action({ request, context, params }: Route.ActionArgs) {
 					eq(schema.member.organizationId, groupId),
 				),
 			);
+		if (roleChangeRevokesApiKeys(targetMembership.role, newRole)) {
+			// #2: only owners and admins hold keys; a demotion ends theirs here.
+			await db.batch([
+				updateRole,
+				deleteMembershipApiKeys(db, targetMembership.userId, groupId),
+			]);
+		} else {
+			await updateRole;
+		}
 
 		return { success: true, memberId: targetMemberId, role: newRole };
 	} catch (error) {

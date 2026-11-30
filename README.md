@@ -1897,7 +1897,9 @@ Only `/mcp` requires authentication; discovery endpoints under `/.well-known/...
 | `/.well-known/oauth-protected-resource` | `application/json` | MCP host: OAuth protected-resource metadata with authorization servers and `mcp:*` scopes. App domain metadata documents API-key auth for REST. |
 | `/.well-known/oauth-authorization-server` | `application/json` | Better Auth OAuth 2.1 authorization-server metadata (issuer includes `/api/auth`). |
 | `/.well-known/openid-configuration` | `application/json` | OIDC-compatible alias of the authorization-server metadata. |
-| `/.well-known/mcp/server-card.json` | `application/json` | MCP server card with transport (auth: `oauth2`) and tool capability groups. |
+| `/.well-known/mcp/server-card.json` | `application/json` | Older MCP server card with transport (auth: `oauth2`) and the `tools/list` fingerprint; since 1.13.0 it lists no tools (the live `tools/list` is the source of truth). |
+| `/.well-known/ai-catalog.json` | `application/ai-catalog+json` | AI catalog (app and MCP host) with one entry, `urn:air:ration.mayutic.com:mcp:ration`, pointing at the SEP-2127 server card. |
+| `/mcp/server-card` (MCP host) | `application/mcp-server-card+json` | SEP-2127 server card for `com.mayutic.ration/mcp`: name, version, description, icons and the streamable-HTTP remote. No tool list. |
 | `/.well-known/apple-app-site-association` | `application/json` | Apple App Site Association for iOS Universal Links (auth handoff path `/auth/mobile-callback/open`). |
 | `/.well-known/agent-skills/index.json` | `application/json` | Agent skills discovery index with SHA-256 digests. |
 | `/.well-known/agent-skills/:skill/SKILL.md` | `text/markdown` | Individual agent skill instructions. |

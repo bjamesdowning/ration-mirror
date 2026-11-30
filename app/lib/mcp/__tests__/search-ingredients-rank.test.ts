@@ -78,3 +78,52 @@ describe("rankIngredientSearchHits", () => {
 		});
 	});
 });
+
+describe("search_ingredients order and naming (carry-over item 6)", () => {
+	it("returns hits highest matchScore first, even across reasons", () => {
+		// "milk" → "Whole milk" is a contained_name hit at 0.89; a vector hit
+		// for "Milk powder" scores 0.93. Before, the contained row came first.
+		const out = rankIngredientSearchHits(
+			"milk",
+			null,
+			[
+				{ row: row("powder", "Milk powder"), score: 0.93 },
+				{ row: row("whole", "Whole milk"), score: 0.5 },
+			],
+			5,
+			undefined,
+			[row("whole", "Whole milk")],
+		);
+		const scores = out.map((hit) => hit.matchScore);
+		expect(scores).toEqual([...scores].sort((a, b) => b - a));
+		expect(out.map((hit) => hit.id)).toEqual(["powder", "whole"]);
+	});
+
+	it("still keeps a contained-name row inside topK", () => {
+		const out = rankIngredientSearchHits(
+			"milk",
+			null,
+			[
+				{ row: row("p1", "Milk powder"), score: 0.95 },
+				{ row: row("p2", "Milk chocolate"), score: 0.94 },
+			],
+			1,
+			undefined,
+			[row("whole", "Whole milk")],
+		);
+		expect(out.map((hit) => hit.id)).toEqual(["whole"]);
+	});
+
+	it("names each hit's matchType and keeps reason as the same value", () => {
+		const out = rankIngredientSearchHits(
+			"rice",
+			row("exact", "Rice"),
+			[{ row: row("v", "Rice vinegar"), score: 0.8 }],
+			5,
+		);
+		expect(out.map((hit) => [hit.matchType, hit.reason])).toEqual([
+			["exact_name", "exact_name"],
+			["name_disagrees", "name_disagrees"],
+		]);
+	});
+});

@@ -10,13 +10,8 @@
  *   #21). Hidden tools stay callable, so a client with a cached list still gets
  *   a readable `feature_disabled` result rather than "tool not found".
  */
-import type {
-	McpServer,
-	RegisteredTool,
-} from "@modelcontextprotocol/sdk/server/mcp.js";
-import { normalizeObjectSchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
-import { toJsonSchemaCompat } from "@modelcontextprotocol/sdk/server/zod-json-schema-compat.js";
-import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import type { McpServer, RegisteredTool } from "@modelcontextprotocol/server";
+import { toJSONSchema, type ZodType } from "zod";
 
 /** Decides, per caller, whether a tool is listed. Errors count as "listed". */
 export type McpToolListedWhen = () => Promise<boolean>;
@@ -137,15 +132,19 @@ function compactAnnotations(
 	return out as RegisteredTool["annotations"];
 }
 
+/**
+ * JSON Schema for `tools/list`. Draft-07, exactly as SDK 1.x produced it
+ * (`toJsonSchemaCompat` called zod's `toJSONSchema` with `target: "draft-7"`),
+ * so the SDK v2 move (#22) does not change a single listed byte. SDK v2's own
+ * conversion would emit draft 2020-12; this handler replaces it.
+ */
 function toListedSchema(
 	schema: RegisteredTool["inputSchema"],
-	pipeStrategy: "input" | "output",
+	io: "input" | "output",
 ): Record<string, unknown> | undefined {
 	if (!schema) return undefined;
-	const obj = normalizeObjectSchema(schema);
-	if (!obj) return undefined;
 	return compactJsonSchema(
-		toJsonSchemaCompat(obj, { strictUnions: true, pipeStrategy }),
+		toJSONSchema(schema as unknown as ZodType, { target: "draft-7", io }),
 	) as Record<string, unknown>;
 }
 
@@ -189,7 +188,7 @@ export async function finalizeMcpToolSurface(server: McpServer): Promise<void> {
 		if (outputSchema) definition.outputSchema = outputSchema;
 		return definition;
 	});
-	server.server.setRequestHandler(ListToolsRequestSchema, () => ({
+	server.server.setRequestHandler("tools/list", () => ({
 		tools: tools as never,
 	}));
 }

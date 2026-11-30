@@ -145,7 +145,7 @@ describe("removeGroupMember", () => {
 		expect(dbBatch).not.toHaveBeenCalled();
 	});
 
-	it("batches member delete + session clear + defaultGroup clear", async () => {
+	it("batches member delete + API key delete + session clear + defaultGroup clear", async () => {
 		findFirstMember
 			.mockResolvedValueOnce({ id: "m1", role: "owner", userId: "u1" })
 			.mockResolvedValueOnce({ id: "m2", role: "member", userId: "u2" });
@@ -163,7 +163,7 @@ describe("removeGroupMember", () => {
 		expect(result).toEqual({ removedUserId: "u2", memberId: "m2" });
 		expect(dbBatch).toHaveBeenCalledTimes(1);
 		const stmts = dbBatch.mock.calls[0][0] as unknown[];
-		expect(stmts).toHaveLength(3);
+		expect(stmts).toHaveLength(4);
 		expect(updateSet).toHaveBeenCalledWith({
 			settings: { theme: "light" },
 		});
@@ -185,7 +185,7 @@ describe("removeGroupMember", () => {
 		});
 
 		const stmts = dbBatch.mock.calls[0][0] as unknown[];
-		expect(stmts).toHaveLength(2);
+		expect(stmts).toHaveLength(3);
 	});
 });
 
@@ -235,7 +235,7 @@ describe("leaveGroup", () => {
 		expect(dbBatch).not.toHaveBeenCalled();
 	});
 
-	it("batches leave delete + session clear + defaultGroup clear", async () => {
+	it("batches leave delete + API key delete + session clear + defaultGroup clear", async () => {
 		findFirstMember.mockResolvedValueOnce({
 			id: "m1",
 			role: "member",
@@ -258,7 +258,7 @@ describe("leaveGroup", () => {
 		expect(result).toEqual({ organizationId: "org_1" });
 		expect(dbBatch).toHaveBeenCalledTimes(1);
 		const stmts = dbBatch.mock.calls[0][0] as unknown[];
-		expect(stmts).toHaveLength(3);
+		expect(stmts).toHaveLength(4);
 		expect(updateSet).toHaveBeenCalledWith({ settings: {} });
 	});
 });

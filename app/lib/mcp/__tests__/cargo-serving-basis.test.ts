@@ -94,12 +94,21 @@ describe("cargoServingBasis", () => {
 		expect(
 			cargoServingBasis({ source: "usda", per100g, perServing: null }),
 		).toEqual({ basis: "per_100g", grams: 100, description: null });
+		// Carry-over item 7: perServing is filled for this basis (100 g).
 		expect(
 			agentCargoNutrition({ source: "usda", per100g, perServing: null }),
 		).toMatchObject({
-			perServing: null,
+			perServing: per100g,
+			per100g,
 			serving: { basis: "per_100g", grams: 100 },
 		});
+	});
+
+	it("leaves a stored perServing alone on other bases (carry-over item 7)", () => {
+		const perServing = { energyKcal: 120, proteinG: 3, fatG: 6, carbG: 13.5 };
+		expect(
+			agentCargoNutrition({ source: "usda", per100g, perServing }),
+		).toMatchObject({ perServing, serving: { basis: "household_portion" } });
 	});
 
 	it("is null without perServing for typed values", () => {

@@ -34,6 +34,7 @@ export const MCP_GUIDE_MARKDOWN = `# Ration MCP guide
 ## Retries and confirmation
 - Writes take an \`operationKey\` (and sometimes \`idempotencyKey\`). Reuse the same keys on a retry: the first result comes back and nothing is applied twice.
 - Destructive tools accept \`confirm\`. Pass \`confirm:true\` only after the person agrees; \`confirm:false\` changes nothing.
+- If your client supports form elicitation (protocol 2026-07-28), a destructive call without \`confirm\` asks the person with a short form instead. Accept runs it; decline changes nothing.
 
 ## Errors
 - Bad arguments come back as a tool result with \`error.code: "invalid_input"\`, \`error.details.field\` (the first bad field, for example \`date\` or \`items.0.quantity\`), \`error.details.fields\`, and a \`recoveryHint\`. Nothing was changed.
@@ -49,8 +50,14 @@ export const MCP_GUIDE_MARKDOWN = `# Ration MCP guide
 ## Nutrition
 - Cargo nutrition is per 100 g (or 100 ml) from the label. Carbohydrate is \`carbsG\` everywhere; \`carbG\` is accepted as an alias on input.
 - Never invent grams for a household unit. Confirm any \`nutritionWarnings\` with the person.
+- \`nutrition.serving\` says what \`perServing\` covers. For \`per_100g\`, \`perServing\` is the per-100 g values: scale by the grams eaten.
+- A Meal's fibre, sodium and other optional nutrients may be summed from only some Ingredients; \`partial_micronutrients\` says so.
+- search_ingredients returns hits highest \`matchScore\` first. Use a hit for cooking only when \`cookMatch\` is true; \`matchType\` says why it matched.
 - Nothing here is medical advice.
 `;
+
+/** `serverInfo.name`, on every protocol era. */
+export const MCP_SERVER_NAME = "Ration MCP";
 
 /**
  * Display details for `initialize.serverInfo` (#21), matching

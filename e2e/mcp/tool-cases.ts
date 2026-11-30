@@ -264,6 +264,9 @@ export const TOOL_CASES: ToolCase[] = [
 	{
 		id: "apply_inventory_import",
 		tool: "apply_inventory_import",
+		// The modern-client file runs first and its destructive calls use the
+		// same mcp_write window; start the first write window fresh (v1.13.1).
+		freshRateWindow: true,
 		args: (ctx) => ({
 			previewToken: record(ctx.data("preview_inventory_import")).previewToken,
 			idempotencyKey: key(1),

@@ -41,19 +41,13 @@ vi.mock("~/lib/mcp/tools", async () => {
 	const { ok } = await import("../envelope");
 	const wipeNote = defineSharedTool({
 		name: "wipe_note",
-		description: "Wipe a note for good. Destructive: pass confirm:true.",
-		inputSchema: z.object({ note: z.string(), confirm: z.boolean() }),
+		description: "Wipe a note for good.",
+		inputSchema: z.object({ note: z.string() }),
 		scopes: ["mcp:read"],
 		rateLimitCategory: "mcp_list",
 		audit: false,
 		destructiveHint: true,
 		handler: async (_ctx, args) => {
-			if (!args.confirm) {
-				const { err } = await import("../envelope");
-				return err("wipe_note", "invalid_input", "Pass confirm:true.", {
-					details: { field: "confirm" },
-				});
-			}
 			wipeRan(args);
 			return ok("wipe_note", { wiped: args.note });
 		},
@@ -272,7 +266,7 @@ describe("2025-era clients (stateless legacy lane)", () => {
 		expect(reply.headers.get("WWW-Authenticate")).toContain("Bearer");
 	});
 
-	it("confirm tools never get a form: no confirm:true is invalid_input", async () => {
+	it("confirm tools never get a form: no confirm:true is confirmation_required", async () => {
 		const reply = await send(
 			{
 				jsonrpc: "2.0",
@@ -289,7 +283,7 @@ describe("2025-era clients (stateless legacy lane)", () => {
 		expect(call.isError).toBe(true);
 		expect(
 			(call.structuredContent as { error: { code: string } }).error.code,
-		).toBe("invalid_input");
+		).toBe("confirmation_required");
 		expect(wipeRan).not.toHaveBeenCalled();
 	});
 });
@@ -555,12 +549,12 @@ describe("2026-07-28 clients (modern lane)", () => {
 		});
 	});
 
-	it("confirm tool without elicitation: invalid_input as before", async () => {
+	it("confirm tool without elicitation: confirmation_required", async () => {
 		const call = result(await callWipe({ note: "a" }, {}));
 		expect(call.resultType).toBe("complete");
 		expect(
 			(call.structuredContent as { error: { code: string } }).error.code,
-		).toBe("invalid_input");
+		).toBe("confirmation_required");
 		expect(wipeRan).not.toHaveBeenCalled();
 	});
 

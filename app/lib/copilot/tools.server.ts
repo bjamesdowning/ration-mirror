@@ -174,6 +174,18 @@ export function createCopilotToolDefs(
 	];
 }
 
+/**
+ * Destructive tools Copilot runs without a host card, whose consent is the
+ * chat step (preview, then the person says yes). They took no confirm before
+ * v1.13.1, so Copilot binds it like the Approve card does.
+ */
+export const COPILOT_CONFIRMED_IN_CHAT: ReadonlySet<string> = new Set([
+	"apply_inventory_import",
+	"apply_inventory_remove",
+	"remove_meal_plan_entry",
+	"remove_supply_item",
+]);
+
 export function toAiSdkTools(
 	env: Cloudflare.Env,
 	ctx: CopilotToolContext,
@@ -222,19 +234,14 @@ export function toAiSdkTools(
 						return needed;
 					},
 					execute: async (args) => {
-						// Host Approve card is consent for Copilot — bind confirm on
-						// tools that still require confirm:true in the shared handler.
+						// Every destructive shared tool needs confirm:true (v1.13.1
+						// finding 3). In Copilot the host Approve card is that
+						// consent, and the tools below never needed it from the model
+						// (their consent is the chat preview step), so bind it here.
 						const patchedArgs =
-							def.name === "remove_cargo_item" ||
-							def.name === "delete_meal" ||
-							def.name === "clear_active_meals" ||
-							def.name === "complete_supply_list" ||
-							def.name === "clear_nutrition_goal" ||
-							def.name === "clear_manifest_intake" ||
-							def.name === "void_diary_food" ||
-							def.name === "save_diary_food_to_kitchen" ||
-							def.name === "import_inventory_csv" ||
-							def.name === "commit_manifest_plan"
+							def.destructiveHint &&
+							(resolveNeedsApproval(args as Record<string, unknown>) ||
+								COPILOT_CONFIRMED_IN_CHAT.has(def.name))
 								? { ...args, confirm: true }
 								: args;
 						if (resolveNeedsApproval(args as Record<string, unknown>)) {

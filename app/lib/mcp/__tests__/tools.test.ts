@@ -670,6 +670,7 @@ describe("MCP tools", () => {
 			)({
 				previewToken: "preview-token-1",
 				idempotencyKey: "idem-key-0001",
+				confirm: true,
 			});
 			const data = parseOk(result);
 			expect(data).toMatchObject({
@@ -1355,9 +1356,24 @@ describe("MCP tools", () => {
 				"remove_supply_item",
 			)({
 				itemId: "00000000-0000-0000-0000-000000000001",
+				confirm: true,
 			});
 			const data = parseOk(result);
 			expect(data.removed).toBe(true);
+		});
+
+		it("needs confirm:true (v1.13.1 finding 3)", async () => {
+			const server = makeServer();
+			const result = await getToolHandler(
+				server,
+				"remove_supply_item",
+			)({
+				itemId: "00000000-0000-0000-0000-000000000001",
+			});
+			const env = parseEnvelope(result);
+			expect(env.ok).toBe(false);
+			expect(env.error.code).toBe("confirmation_required");
+			expect(deleteSupplyItem).not.toHaveBeenCalled();
 		});
 	});
 
@@ -1561,7 +1577,9 @@ describe("MCP tools", () => {
 			});
 			const env = parseEnvelope(result);
 			expect(env.ok).toBe(false);
-			expect(env.error.code).toBe("invalid_input");
+			expect(env.error.code).toBe("confirmation_required");
+			expect(env.error.details).toEqual({ field: "confirm" });
+			expect(env.outcome).toBe("no_effect");
 			expect(jettisonItem).not.toHaveBeenCalled();
 		});
 
@@ -1762,6 +1780,7 @@ describe("MCP tools", () => {
 				"remove_meal_plan_entry",
 			)({
 				entryId: "00000000-0000-0000-0000-000000000001",
+				confirm: true,
 			});
 			const data = parseOk(result);
 			expect(data.removed).toBe(true);
@@ -1784,10 +1803,25 @@ describe("MCP tools", () => {
 				"remove_meal_plan_entry",
 			)({
 				entryId: "00000000-0000-0000-0000-000000000001",
+				confirm: true,
 			});
 			const env = parseEnvelope(result);
 			expect(env.ok).toBe(false);
 			expect(env.error.code).toBe("not_found");
+		});
+
+		it("needs confirm:true (v1.13.1 finding 3)", async () => {
+			const server = makeServer();
+			const result = await getToolHandler(
+				server,
+				"remove_meal_plan_entry",
+			)({
+				entryId: "00000000-0000-0000-0000-000000000001",
+			});
+			const env = parseEnvelope(result);
+			expect(env.ok).toBe(false);
+			expect(env.error.code).toBe("confirmation_required");
+			expect(deleteEntry).not.toHaveBeenCalled();
 		});
 	});
 

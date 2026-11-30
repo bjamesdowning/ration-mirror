@@ -87,6 +87,7 @@ export type ToolErrorCode =
 	| "validation_error"
 	| "cook_eat_split_required"
 	| "consent_required"
+	| "confirmation_required"
 	| "amount_unit_unavailable"
 	| "capability_unavailable"
 	| "insufficient_credits";
@@ -596,7 +597,7 @@ export function decodeCursor(
 	cursor: string,
 ): { createdAt: string; id: string } | null {
 	const parsed = decodeInventoryCursor(cursor);
-	if (!parsed || parsed.sortBy !== "createdAt" || !parsed.createdAt) {
+	if (parsed?.sortBy !== "createdAt" || !parsed.createdAt) {
 		return null;
 	}
 	return { createdAt: parsed.createdAt, id: parsed.id };

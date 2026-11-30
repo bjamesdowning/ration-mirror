@@ -233,6 +233,8 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 			scopes: ["mcp:supply:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
+			destructiveHint: true,
+			idempotentHint: true,
 			handler: async (ctx, a) => {
 				const list = await ensureSupplyList(env.DB, ctx.organizationId);
 				if (!list) {
@@ -337,9 +339,8 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "complete_supply_list",
 			description:
-				"Dock bought Supply Items from the Live list into Cargo and remove them from the list (all bought items, or only itemIds). Each item merges into its linked Cargo item, else a Cargo line with the same name, else the same food in the same unit family; otherwise a new Cargo line is created. Each item reports matchedBy (linked_item, exact_name, contained_name, similar_name, or null when created) and mergedInto or created {id, name}; new lines carry nutritionOutcome. USDA nutrition for new lines is looked up after the dock (nutritionOutcome.status pending with a nutrition_pending warning); read the line again with get_cargo_item for the result. Idempotent: the reply carries operationKey (yours, or one derived from itemIds); a retry with the same operationKey, or the same itemIds, returns the first reply with replayed:true and docks nothing again. On timeout_ambiguous, retry with that operationKey. Destructive: pass confirm:true.",
+				"Dock bought Supply Items from the Live list into Cargo and remove them from the list (all bought items, or only itemIds). Each item merges into its linked Cargo item, else a Cargo line with the same name, else the same food in the same unit family; otherwise a new Cargo line is created. Each item reports matchedBy (linked_item, exact_name, contained_name, similar_name, or null when created) and mergedInto or created {id, name}; new lines carry nutritionOutcome. USDA nutrition for new lines is looked up after the dock (nutritionOutcome.status pending with a nutrition_pending warning); read the line again with get_cargo_item for the result. Idempotent: the reply carries operationKey (yours, or one derived from itemIds); a retry with the same operationKey, or the same itemIds, returns the first reply with replayed:true and docks nothing again. On timeout_ambiguous, retry with that operationKey.",
 			inputSchema: z.object({
-				confirm: z.boolean(),
 				listId: UuidSchema.optional(),
 				itemIds: z
 					.array(UuidSchema)
@@ -360,13 +361,6 @@ export function createSupplyToolDefs(env: McpToolsEnv) {
 			needsApproval: true,
 			destructiveHint: true,
 			handler: async (ctx, a) => {
-				if (!a.confirm) {
-					return err(
-						"complete_supply_list",
-						"invalid_input",
-						"Pass confirm:true to dock purchased items into the pantry.",
-					);
-				}
 				let list = await ensureSupplyList(env.DB, ctx.organizationId);
 				if (a.listId) {
 					const enabled = await isFeatureEnabled(

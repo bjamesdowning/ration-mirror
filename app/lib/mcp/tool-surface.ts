@@ -112,16 +112,20 @@ export function compactJsonSchema(schema: JsonValue): JsonValue {
 	return out;
 }
 
-/** Spec defaults: readOnlyHint false, idempotentHint false. Drop them. */
+/**
+ * Spec defaults: readOnlyHint false, idempotentHint false. Drop them, except
+ * readOnlyHint false on destructive tools, which is listed (v1.13.1 finding 3).
+ */
 function compactAnnotations(
 	annotations: RegisteredTool["annotations"],
 ): RegisteredTool["annotations"] {
 	if (!annotations) return undefined;
 	const out: Record<string, unknown> = {};
 	const readOnly = annotations.readOnlyHint === true;
+	const destructive = annotations.destructiveHint === true;
 	for (const [key, value] of Object.entries(annotations)) {
 		if (value === undefined) continue;
-		if (key === "readOnlyHint" && value === false) continue;
+		if (key === "readOnlyHint" && value === false && !destructive) continue;
 		if (key === "idempotentHint" && value === false) continue;
 		// Destructive/idempotent only mean something for tools that write.
 		if (readOnly && (key === "destructiveHint" || key === "idempotentHint")) {

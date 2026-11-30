@@ -252,6 +252,7 @@ export const TOOL_CASES: ToolCase[] = [
 		args: (ctx) => ({
 			previewToken: record(ctx.data("preview_inventory_import")).previewToken,
 			idempotencyKey: key(1),
+			confirm: true,
 		}),
 		maxBytes: 1_500,
 		check: (data, ctx) => {
@@ -1516,7 +1517,30 @@ export const TOOL_CASES: ToolCase[] = [
 		id: "clear_nutrition_match:needs-confirm",
 		tool: "clear_nutrition_match",
 		args: () => ({ name: "Whole milk" }),
-		expectError: "invalid_input",
+		expectError: "confirmation_required",
+		maxBytes: 1_200,
+	},
+	// v1.13.1 finding 3: the two remove tools now take the confirm contract.
+	{
+		id: "remove_supply_item:needs-confirm",
+		tool: "remove_supply_item",
+		args: () => ({ itemId: key(90) }),
+		expectError: "confirmation_required",
+		maxBytes: 1_200,
+	},
+	{
+		id: "remove_meal_plan_entry:needs-confirm",
+		tool: "remove_meal_plan_entry",
+		args: () => ({ entryId: key(91) }),
+		expectError: "confirmation_required",
+		maxBytes: 1_200,
+	},
+	{
+		id: "remove_meal_plan_entry:confirmed",
+		tool: "remove_meal_plan_entry",
+		// Ran: no such entry, so not_found rather than the confirm reply.
+		args: () => ({ entryId: key(91), confirm: true }),
+		expectError: "not_found",
 		maxBytes: 1_200,
 	},
 	{

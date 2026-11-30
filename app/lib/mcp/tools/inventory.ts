@@ -584,10 +584,9 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "remove_cargo_item",
 			description:
-				"Permanently delete a Cargo line. Destructive: pass confirm:true. To keep a restock reminder, set quantity 0 with update_cargo_item instead.",
+				"Permanently delete a Cargo line. To keep a restock reminder, set quantity 0 with update_cargo_item instead.",
 			inputSchema: z.object({
 				itemId: UuidSchema,
-				confirm: z.boolean().describe("Set true to confirm permanent removal."),
 			}),
 			scopes: ["mcp:inventory:write"],
 			rateLimitCategory: "mcp_write",
@@ -595,17 +594,6 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 			needsApproval: true,
 			destructiveHint: true,
 			handler: async (ctx, a) => {
-				if (!a.confirm) {
-					return err(
-						"remove_cargo_item",
-						"invalid_input",
-						"Pass confirm:true to permanently remove this cargo item.",
-						{
-							recoveryHint:
-								"Retry with confirm:true after the user explicitly agrees to delete, or use update_cargo_item with quantity:0 to keep a restock reminder.",
-						},
-					);
-				}
 				const existing = await getCargoItem(
 					env.DB,
 					ctx.organizationId,
@@ -793,16 +781,13 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "import_inventory_csv",
 			description:
-				"Import Cargo from a CSV string (max 1 MB) in one call. For large or untrusted input use preview_inventory_import. May add or overwrite Cargo: pass confirm:true.",
+				"Import Cargo from a CSV string (max 1 MB) in one call. For large or untrusted input use preview_inventory_import. May add or overwrite Cargo.",
 			inputSchema: z.object({
 				csv: z
 					.string()
 					.min(1)
 					.max(1024 * 1024),
 				idempotencyKey: z.string().min(8).max(128),
-				confirm: z
-					.boolean()
-					.describe("Set true to confirm the import after the user agrees."),
 			}),
 			scopes: ["mcp:inventory:write"],
 			rateLimitCategory: "mcp_write",
@@ -810,17 +795,6 @@ export function createInventoryToolDefs(env: McpToolsEnv) {
 			needsApproval: true,
 			destructiveHint: true,
 			handler: async (ctx, a) => {
-				if (!a.confirm) {
-					return err(
-						"import_inventory_csv",
-						"invalid_input",
-						"Pass confirm:true to import this CSV into Cargo.",
-						{
-							recoveryHint:
-								"Retry with confirm:true after the user explicitly agrees, or use preview_inventory_import to show the changes first.",
-						},
-					);
-				}
 				const result = await importInventoryCsv(env, ctx.organizationId, {
 					csv: a.csv,
 					idempotencyKey: a.idempotencyKey,

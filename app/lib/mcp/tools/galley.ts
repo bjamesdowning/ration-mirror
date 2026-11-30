@@ -211,10 +211,9 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "delete_meal",
 			description:
-				"Delete a Meal from the Galley, with its Ingredients, tags and Manifest entries. Destructive: pass confirm:true.",
+				"Delete a Meal from the Galley, with its Ingredients, tags and Manifest entries.",
 			inputSchema: z.object({
 				mealId: UuidSchema,
-				confirm: z.boolean(),
 			}),
 			scopes: ["mcp:galley:write"],
 			rateLimitCategory: "mcp_write",
@@ -222,13 +221,6 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 			needsApproval: true,
 			destructiveHint: true,
 			handler: async (ctx, a) => {
-				if (!a.confirm) {
-					return err(
-						"delete_meal",
-						"invalid_input",
-						"Pass confirm:true to permanently delete this meal.",
-					);
-				}
 				const result = await deleteMeal(env.DB, ctx.organizationId, a.mealId);
 				if (!result.deleted) {
 					return err("delete_meal", "not_found", "Meal not found.");
@@ -303,22 +295,14 @@ export function createGalleyToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "clear_active_meals",
-			description:
-				"Clear every selected Meal in the Galley. Destructive: pass confirm:true.",
-			inputSchema: z.object({ confirm: z.boolean() }),
+			description: "Clear every selected Meal in the Galley.",
+			inputSchema: z.object({}),
 			scopes: ["mcp:galley:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			needsApproval: true,
 			destructiveHint: true,
-			handler: async (ctx, a) => {
-				if (!a.confirm) {
-					return err(
-						"clear_active_meals",
-						"invalid_input",
-						"Pass confirm:true to clear all active meal selections.",
-					);
-				}
+			handler: async (ctx, _a) => {
 				const result = await clearMealSelections(env.DB, ctx.organizationId);
 				return ok("clear_active_meals", result);
 			},

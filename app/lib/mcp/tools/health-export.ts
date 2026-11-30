@@ -12,7 +12,7 @@ import {
 	resolveAgentSurface,
 } from "../agent-flag-context";
 import type { McpToolContext } from "../auth";
-import { err, featureDisabled, ok } from "../envelope";
+import { featureDisabled, ok } from "../envelope";
 import {
 	defineSharedTool,
 	type McpToolsEnv,
@@ -112,27 +112,21 @@ export function createHealthExportToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "set_health_export",
 			description:
-				"Turn the caller's Apple Health export on or off. Pass confirm:true. The iPhone writes samples after its permission sheet; turning off deletes nothing.",
+				"Turn the caller's Apple Health export on or off. The iPhone writes samples after its permission sheet; turning off deletes nothing.",
 			inputSchema: z.object({
 				enabled: z.boolean(),
 				deviceStatus: z
 					.enum(["off", "needs_device_permission", "denied", "on"])
 					.optional(),
-				confirm: z.boolean(),
 			}),
 			scopes: ["mcp:nutrition:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			needsApproval: true,
+			// Consent-sensitive, so it takes the destructive confirm contract.
+			destructiveHint: true,
 			idempotentHint: true,
 			handler: async (ctx, args) => {
-				if (!args.confirm) {
-					return err(
-						"set_health_export",
-						"invalid_input",
-						"Pass confirm:true to change Apple Health export.",
-					);
-				}
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				if (!(await isNutritionHealthExportEnabled(env, flagContext))) {
 					return disabled("set_health_export");
@@ -141,7 +135,8 @@ export function createHealthExportToolDefs(env: McpToolsEnv) {
 					env,
 					principal(ctx),
 					flagContext,
-					args,
+					// The shared gate already required confirm:true.
+					{ ...args, confirm: true },
 				);
 				return ok("set_health_export", result, { outcome: "committed" });
 			},
@@ -149,22 +144,15 @@ export function createHealthExportToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "clear_health_export",
 			description:
-				"Ask the person's iPhone to delete the Apple Health samples Ration wrote for them. Pass confirm:true. Turning export off is separate.",
-			inputSchema: z.object({ confirm: z.boolean() }),
+				"Ask the person's iPhone to delete the Apple Health samples Ration wrote for them. Turning export off is separate.",
+			inputSchema: z.object({}),
 			scopes: ["mcp:nutrition:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
 			needsApproval: true,
 			destructiveHint: true,
 			idempotentHint: true,
-			handler: async (ctx, args) => {
-				if (!args.confirm) {
-					return err(
-						"clear_health_export",
-						"invalid_input",
-						"Pass confirm:true to ask the device to delete Ration's samples.",
-					);
-				}
+			handler: async (ctx) => {
 				const flagContext = resolveAgentFlagContext(env, ctx);
 				if (!(await isNutritionHealthExportEnabled(env, flagContext))) {
 					return disabled("clear_health_export");
@@ -173,7 +161,8 @@ export function createHealthExportToolDefs(env: McpToolsEnv) {
 					env,
 					principal(ctx),
 					flagContext,
-					args,
+					// The shared gate already required confirm:true.
+					{ confirm: true },
 				);
 				return ok("clear_health_export", result, { outcome: "committed" });
 			},

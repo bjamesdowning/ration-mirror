@@ -268,6 +268,37 @@ describe("official client pinned to 2026-07-28", () => {
 		});
 	});
 
+	it("a remove tool asks too (v1.13.1 finding 3)", async () => {
+		let asked = 0;
+		const client = await modernClient(() => {
+			asked++;
+			return { action: "decline" };
+		});
+		const result = await client.callTool({
+			name: "remove_supply_item",
+			arguments: { itemId: "e2e10000-0000-4000-8000-000000000092" },
+		});
+		expect(asked).toBe(1);
+		expect(structured(result)).toMatchObject({
+			ok: false,
+			outcome: "no_effect",
+			error: { code: "consent_required" },
+		});
+	});
+
+	it("without form support a destructive tool answers confirmation_required", async () => {
+		const client = await modernClient();
+		const result = await client.callTool({
+			name: "remove_meal_plan_entry",
+			arguments: { entryId: "e2e10000-0000-4000-8000-000000000093" },
+		});
+		expect(structured(result)).toMatchObject({
+			ok: false,
+			outcome: "no_effect",
+			error: { code: "confirmation_required", details: { field: "confirm" } },
+		});
+	});
+
 	it("accepting the form runs the tool", async () => {
 		const client = await modernClient(() => ({
 			action: "accept",

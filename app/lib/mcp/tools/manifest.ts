@@ -157,13 +157,10 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "commit_manifest_plan",
 			description:
-				"Write a confirmed Manifest schedule (max 50 entries), optionally syncing Supply. Use for filling a week. Pass confirm:true.",
+				"Write a confirmed Manifest schedule (max 50 entries), optionally syncing Supply. Use for filling a week.",
 			inputSchema: z.object({
 				entries: z.array(planEntryInput).min(1).max(50),
 				syncSupply: z.boolean().optional().default(false),
-				confirm: z
-					.boolean()
-					.describe("Set true to confirm the schedule after the user agrees."),
 			}),
 			scopes: ["mcp:manifest:write"],
 			rateLimitCategory: "mcp_write",
@@ -171,13 +168,6 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 			needsApproval: true,
 			destructiveHint: true,
 			handler: async (ctx, a) => {
-				if (!a.confirm) {
-					return err(
-						"commit_manifest_plan",
-						"invalid_input",
-						"Pass confirm:true to commit this Manifest plan.",
-					);
-				}
 				const plan = await ensureMealPlan(env.DB, ctx.organizationId);
 				try {
 					const result = await insertManifestBulkEntries(
@@ -534,6 +524,8 @@ export function createManifestToolDefs(env: McpToolsEnv) {
 			scopes: ["mcp:manifest:write"],
 			rateLimitCategory: "mcp_write",
 			audit: true,
+			destructiveHint: true,
+			idempotentHint: true,
 			handler: async (ctx, a) => {
 				const plan = await ensureMealPlan(env.DB, ctx.organizationId);
 				const removed = await deleteEntry(

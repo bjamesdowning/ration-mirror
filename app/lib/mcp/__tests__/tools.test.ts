@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MCP_TOOL_GROUPS } from "~/lib/agent-readiness";
 import { createMockEnv } from "~/test/helpers/mock-env";

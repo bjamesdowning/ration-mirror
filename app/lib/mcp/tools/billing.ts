@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { getBillingAccountSummary } from "~/lib/billing.server";
 import { log } from "~/lib/logging.server";

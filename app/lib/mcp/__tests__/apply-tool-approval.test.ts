@@ -3,7 +3,7 @@
  * approval-free (MCP clients unchanged); Copilot adds host approval only via
  * the `approvalOverride` (flag `copilot-confirm-scope`).
  */
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { describe, expect, it, vi } from "vitest";
 import {
 	buildCopilotMcpContext,

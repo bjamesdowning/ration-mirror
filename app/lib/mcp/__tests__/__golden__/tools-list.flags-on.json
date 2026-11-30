@@ -1097,6 +1097,10 @@
 				}
 			}
 		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		},
 		"outputSchema": {
 			"type": "object",
 			"properties": {
@@ -1140,10 +1144,6 @@
 				"tool",
 				"data"
 			]
-		},
-		"annotations": {
-			"readOnlyHint": true,
-			"openWorldHint": false
 		}
 	},
 	{
@@ -1188,6 +1188,10 @@
 					"maximum": 14
 				}
 			}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
 		},
 		"outputSchema": {
 			"type": "object",
@@ -1268,10 +1272,6 @@
 				"tool",
 				"data"
 			]
-		},
-		"annotations": {
-			"readOnlyHint": true,
-			"openWorldHint": false
 		}
 	},
 	{
@@ -1324,6 +1324,10 @@
 					"type": "boolean"
 				}
 			}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
 		},
 		"outputSchema": {
 			"type": "object",
@@ -1394,10 +1398,6 @@
 				"tool",
 				"data"
 			]
-		},
-		"annotations": {
-			"readOnlyHint": true,
-			"openWorldHint": false
 		}
 	},
 	{
@@ -1546,6 +1546,10 @@
 				}
 			}
 		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		},
 		"outputSchema": {
 			"type": "object",
 			"properties": {
@@ -1631,10 +1635,6 @@
 				"tool",
 				"data"
 			]
-		},
-		"annotations": {
-			"readOnlyHint": true,
-			"openWorldHint": false
 		}
 	},
 	{
@@ -2089,6 +2089,10 @@
 				}
 			}
 		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		},
 		"outputSchema": {
 			"type": "object",
 			"properties": {
@@ -2135,10 +2139,6 @@
 				"tool",
 				"data"
 			]
-		},
-		"annotations": {
-			"readOnlyHint": true,
-			"openWorldHint": false
 		}
 	},
 	{

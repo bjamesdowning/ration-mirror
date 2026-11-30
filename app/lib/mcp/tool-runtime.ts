@@ -1,5 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { AnySchema } from "@modelcontextprotocol/sdk/server/zod-compat.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { buildClaimRecoveryPaths } from "../agent/claim.constants";
 import { checkRateLimit } from "../rate-limiter.server";
@@ -475,10 +474,10 @@ export function registerSharedMcpTool(
 		{
 			title: mcpToolTitle(definition.name),
 			description: definition.description,
+			// A raw shape, as with SDK 1.x: the SDK wraps it in a plain
+			// z.object, and that is the object tools/list describes.
 			inputSchema: inputSchema.shape,
-			// SDK 1.32 types this against its own Zod copy. The app schema is
-			// still a Zod object at runtime and is what gets registered.
-			outputSchema: definition.outputSchema as unknown as AnySchema | undefined,
+			outputSchema: definition.outputSchema,
 			annotations: {
 				readOnlyHint: isRead,
 				destructiveHint: definition.destructiveHint ?? false,

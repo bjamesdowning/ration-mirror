@@ -18,7 +18,7 @@ vi.mock("~/lib/rate-limiter.server", () => ({
 	checkRateLimit,
 }));
 
-vi.mock("agents/mcp", () => ({
+vi.mock("agents/mcp/server", () => ({
 	createMcpHandler,
 }));
 
@@ -26,12 +26,14 @@ vi.mock("~/lib/oauth-telemetry.server", () => ({
 	logMcpOAuthVerifyFailure,
 }));
 
-vi.mock("@modelcontextprotocol/sdk/server/mcp.js", () => ({
+vi.mock("@modelcontextprotocol/server", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@modelcontextprotocol/server")>()),
 	McpServer: class MockMcpServer {
-		tool = vi.fn();
-		resource = vi.fn();
-		prompt = vi.fn();
+		registerTool = vi.fn();
+		registerResource = vi.fn();
+		registerPrompt = vi.fn();
 		validateToolInput = vi.fn();
+		server = { setRequestHandler: vi.fn(), registerCapabilities: vi.fn() };
 	},
 }));
 

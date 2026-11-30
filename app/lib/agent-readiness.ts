@@ -8,6 +8,7 @@ import {
 import { AGENT_API_KEY_SCOPES } from "./agent/scopes";
 import { sha256Hex } from "./crypto";
 import { formatMcpConnectMarkdown, MCP_ENDPOINT_URL } from "./mcp/connect-copy";
+import { MCP_SERVER_DISPLAY, MCP_SERVER_NAME } from "./mcp/guide";
 import {
 	OAUTH_ADVERTISED_MCP_SCOPES,
 	resolveAuthorizationServerIssuer,
@@ -476,6 +477,59 @@ export function buildMcpProtectedResourceMetadata(
 	};
 }
 
+/** SEP-2127 server card (#24): media type, schema and identifiers. */
+export const MCP_SERVER_CARD_MEDIA_TYPE = "application/mcp-server-card+json";
+export const MCP_SERVER_CARD_SCHEMA =
+	"https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json";
+/** Same name as mcp-registry/server.json. */
+export const MCP_SERVER_CARD_NAME = "com.mayutic.ration/mcp";
+export const AI_CATALOG_MEDIA_TYPE = "application/ai-catalog+json";
+export const MCP_AI_CATALOG_IDENTIFIER =
+	"urn:air:ration.mayutic.com:mcp:ration";
+/** The card sits at the streamable-HTTP URL plus `/server-card`. */
+export const MCP_SERVER_CARD_SUFFIX = "/server-card";
+
+/**
+ * The SEP-2127 server card, served at `<mcp origin>/mcp/server-card`. It
+ * names the server and its endpoint only: cards do not list tools,
+ * resources or prompts (clients list those at runtime). Name, title,
+ * description and icons match mcp-registry/server.json and serverInfo.
+ */
+export function buildSep2127ServerCard(request: Request) {
+	return {
+		$schema: MCP_SERVER_CARD_SCHEMA,
+		name: MCP_SERVER_CARD_NAME,
+		version: MCP_SERVER_VERSION,
+		title: MCP_SERVER_DISPLAY.title,
+		description:
+			"Control Ration inventory, meals, meal plans, shopping lists, and credits from an MCP client.",
+		websiteUrl: MCP_SERVER_DISPLAY.websiteUrl,
+		icons: MCP_SERVER_DISPLAY.icons,
+		remotes: [
+			{ type: "streamable-http" as const, url: `${mcpOrigin(request)}/mcp` },
+		],
+	};
+}
+
+/** `/.well-known/ai-catalog.json`: one entry pointing at the server card. */
+export function buildAiCatalog(request: Request) {
+	return {
+		specVersion: "1.0",
+		entries: [
+			{
+				identifier: MCP_AI_CATALOG_IDENTIFIER,
+				type: MCP_SERVER_CARD_MEDIA_TYPE,
+				url: `${mcpOrigin(request)}/mcp${MCP_SERVER_CARD_SUFFIX}`,
+			},
+		],
+	};
+}
+
+/**
+ * The older well-known card (`/.well-known/mcp/server-card.json`), kept for
+ * clients that already read it. Since #24 it no longer lists tools: the
+ * live tools/list is the source of truth (carry-over item 3).
+ */
 export function buildMcpServerCard(
 	request: Request,
 	opts?: {
@@ -491,16 +545,14 @@ export function buildMcpServerCard(
 		 * deploy. Compare `fingerprint` with get_context versions.toolsList or
 		 * your cached copy; if it changed, call tools/list again. Flag-gated
 		 * tools can make a signed-in person's fingerprint differ: `fingerprint`
-		 * is the list a caller with no features switched on sees, while
-		 * `capabilities.tools` names every tool the server has (Chef 1.12.0
-		 * item 5). Every fingerprinted tool is in `capabilities.tools`.
+		 * is the list a caller with no features switched on sees.
 		 */
 		toolsList: {
 			fingerprint: opts?.toolsListFingerprint ?? null,
 			listChanged: true,
 		},
 		serverInfo: {
-			name: "Ration MCP",
+			name: MCP_SERVER_NAME,
 			title: "Ration Kitchen Agent Server",
 			version: MCP_SERVER_VERSION,
 			description:
@@ -515,7 +567,6 @@ export function buildMcpServerCard(
 			},
 		},
 		capabilities: {
-			tools: MCP_TOOL_GROUPS,
 			resources: [
 				{ name: "ration_units", uri: "ration://units" },
 				{ name: "ration_domains", uri: "ration://domains" },

@@ -294,6 +294,66 @@ describe("2025-era clients (stateless legacy lane)", () => {
 	});
 });
 
+describe("discovery documents (#24)", () => {
+	async function get(path: string) {
+		return mcpWorker.default.fetch(
+			new Request(`https://mcp.ration.mayutic.com${path}`, {
+				headers: { Accept: "application/mcp-server-card+json" },
+			}),
+			env(),
+			ctx,
+		);
+	}
+
+	it("serves the SEP-2127 card at <mcp url>/server-card without auth", async () => {
+		const response = await get("/mcp/server-card");
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toBe(
+			"application/mcp-server-card+json",
+		);
+		expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+		const card = (await response.json()) as Record<string, unknown>;
+		expect(card.$schema).toBe(
+			"https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+		);
+		expect(card.name).toBe("com.mayutic.ration/mcp");
+		expect(card.version).toBe(MCP_SERVER_VERSION);
+		expect(card.remotes).toEqual([
+			{ type: "streamable-http", url: "https://mcp.ration.mayutic.com/mcp" },
+		]);
+		expect(card).not.toHaveProperty("tools");
+		expect(authenticateMcp).not.toHaveBeenCalled();
+	});
+
+	it("serves the AI Catalog pointing at the card", async () => {
+		const response = await get("/.well-known/ai-catalog.json");
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toBe(
+			"application/ai-catalog+json",
+		);
+		expect(await response.json()).toEqual({
+			specVersion: "1.0",
+			entries: [
+				{
+					identifier: "urn:air:ration.mayutic.com:mcp:ration",
+					type: "application/mcp-server-card+json",
+					url: "https://mcp.ration.mayutic.com/mcp/server-card",
+				},
+			],
+		});
+	});
+
+	it("keeps the old well-known card, with no tool list", async () => {
+		const response = await get("/.well-known/mcp/server-card.json");
+		expect(response.status).toBe(200);
+		const card = (await response.json()) as {
+			capabilities: Record<string, unknown>;
+		};
+		expect(card.capabilities).not.toHaveProperty("tools");
+		expect(JSON.stringify(card)).not.toContain("echo_note");
+	});
+});
+
 describe("2026-07-28 clients (modern lane)", () => {
 	const modern = (method: string, name?: string) => ({
 		"MCP-Protocol-Version": MODERN,

@@ -6,7 +6,21 @@ Manifest: [`mcp-registry/server.json`](../../mcp-registry/server.json). **Do not
 
 - **Name:** `com.mayutic.ration/mcp`, the reverse-DNS form of `ration.mayutic.com`, proven by HTTP domain verification.
 - **Remote:** `https://mcp.ration.mayutic.com/mcp` (streamable HTTP). Auth is OAuth 2.1 with Dynamic Client Registration, discovered by clients at `https://mcp.ration.mayutic.com/.well-known/oauth-protected-resource`. Users never paste API keys or bearer tokens.
-- **Consistency:** `version` must equal `package.json` / `MCP_SERVER_VERSION` (the value in `/.well-known/mcp/server-card.json`); `title`, remote URL and transport match the server card. `app/lib/__tests__/mcp-registry-auth.test.ts` enforces name, URL and version. Bump `server.json` `version` with every release bump.
+- **Consistency:** `version` must equal `package.json` / `MCP_SERVER_VERSION`. `name`, `title`, `description`, `websiteUrl`, `icons` and `remotes` must match the SEP-2127 server card. `app/lib/__tests__/mcp-registry-auth.test.ts` enforces name, URL and version; `app/lib/__tests__/agent-readiness.test.ts` checks the card against `server.json` field by field. Bump `server.json` `version` with every release bump.
+
+## Server card and AI Catalog (SEP-2127, #24)
+
+These are served by the code and need no publishing step.
+
+| URL | Content-Type | What |
+|---|---|---|
+| `https://mcp.ration.mayutic.com/mcp/server-card` | `application/mcp-server-card+json` | SEP-2127 server card: `$schema` `https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json`, `name` `com.mayutic.ration/mcp`, `version` = `MCP_SERVER_VERSION`, one `streamable-http` remote. No tools, resources or prompts: clients list those at runtime. |
+| `https://ration.mayutic.com/.well-known/ai-catalog.json` (also on the MCP host) | `application/ai-catalog+json` | `specVersion` `1.0`, one entry: identifier `urn:air:ration.mayutic.com:mcp:ration`, type `application/mcp-server-card+json`, `url` the card above. |
+| `/.well-known/mcp/server-card.json` (both hosts) | `application/json` | The older card, kept for existing readers. Since 1.13.0 it carries no tool list; `toolsList.fingerprint` stays. |
+
+All three are public, need no auth, send `Access-Control-Allow-Origin: *` and `Cache-Control: public, max-age=3600`. The card is built by `buildSep2127ServerCard` and the catalog by `buildAiCatalog` in `app/lib/agent-readiness.ts`.
+
+Publishing the card's identifier to the Registry is a separate step for Billy (below); this release does not republish.
 
 ## Where the key lives
 

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 // Mock cloudflare:workers used by api-key.server (transitively imported below).
@@ -8,9 +10,11 @@ import {
 	AGENT_DISCOVERY_LINK_HEADER,
 	buildAgentSkillMarkdown,
 	buildAgentSkillsIndex,
+	buildAiCatalog,
 	buildApiCatalog,
 	buildMcpServerCard,
 	buildProtectedResourceMetadata,
+	buildSep2127ServerCard,
 	getPublicMarkdownForPath,
 	MCP_TOOL_GROUPS,
 	markdownResponse,
@@ -18,6 +22,7 @@ import {
 } from "../agent-readiness";
 import { API_SCOPES } from "../api-key.server";
 import { buildOpenApiDocument } from "../openapi-document.server";
+import { MCP_SERVER_VERSION } from "../version";
 
 const request = new Request("https://ration.mayutic.com/");
 
@@ -113,13 +118,11 @@ describe("agent readiness metadata", () => {
 		expect(resource.authentication_methods_supported).toContain("api_key");
 	});
 
-	it("builds an MCP server card from real tool groups", () => {
+	it("keeps the well-known MCP server card, without a tool list (#24)", () => {
 		const card = buildMcpServerCard(request);
 		expect(card.transport.url).toBe("https://mcp.ration.mayutic.com/mcp");
-		expect(card.capabilities.tools[0].tools).toContain("search_ingredients");
-		expect(card.capabilities.tools[3].tools).toContain(
-			"sync_supply_from_selected_meals",
-		);
+		expect(card.capabilities).not.toHaveProperty("tools");
+		expect(JSON.stringify(card)).not.toContain("search_ingredients");
 		expect(card.capabilities.resources.map((r) => r.uri)).toContain(
 			"ration://capabilities",
 		);
@@ -130,6 +133,78 @@ describe("agent readiness metadata", () => {
 			"import_recipe_from_text",
 			"quick_eat_snack",
 		]);
+	});
+
+	it("builds the SEP-2127 server card (#24)", () => {
+		const card = buildSep2127ServerCard(request);
+		expect(card).toEqual({
+			$schema:
+				"https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+			name: "com.mayutic.ration/mcp",
+			version: MCP_SERVER_VERSION,
+			title: "Ration Kitchen Agent Server",
+			description: expect.any(String),
+			websiteUrl: "https://ration.mayutic.com/docs/api",
+			icons: [expect.objectContaining({ mimeType: "image/png" })],
+			remotes: [
+				{
+					type: "streamable-http",
+					url: "https://mcp.ration.mayutic.com/mcp",
+				},
+			],
+		});
+		// Same card from the MCP host itself.
+		expect(
+			buildSep2127ServerCard(
+				new Request("https://mcp.ration.mayutic.com/mcp/server-card"),
+			).remotes,
+		).toEqual(card.remotes);
+	});
+
+	it("the SEP-2127 card agrees with mcp-registry/server.json", () => {
+		const manifest = JSON.parse(
+			readFileSync(join(process.cwd(), "mcp-registry/server.json"), "utf8"),
+		);
+		const card = buildSep2127ServerCard(request);
+		for (const key of [
+			"name",
+			"version",
+			"title",
+			"description",
+			"websiteUrl",
+			"icons",
+			"remotes",
+		] as const) {
+			expect(card[key], key).toEqual(manifest[key]);
+		}
+	});
+
+	it("builds the AI Catalog entry for the server card (#24)", () => {
+		expect(buildAiCatalog(request)).toEqual({
+			specVersion: "1.0",
+			entries: [
+				{
+					identifier: "urn:air:ration.mayutic.com:mcp:ration",
+					type: "application/mcp-server-card+json",
+					url: "https://mcp.ration.mayutic.com/mcp/server-card",
+				},
+			],
+		});
+	});
+
+	it("serves the AI Catalog from the main app (#24)", async () => {
+		const { loader } = await import("~/routes/well-known.ai-catalog");
+		const response = await loader({
+			request: new Request(
+				"https://ration.mayutic.com/.well-known/ai-catalog.json",
+			),
+		});
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toBe(
+			"application/ai-catalog+json",
+		);
+		expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+		expect(await response.json()).toEqual(buildAiCatalog(request));
 	});
 
 	it("AGENT_API_SCOPES is in sync with API_SCOPES (no drift)", () => {

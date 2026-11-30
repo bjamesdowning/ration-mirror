@@ -8,8 +8,13 @@ import {
 import { createMcpHandler } from "agents/mcp/server";
 import {
 	AGENT_DISCOVERY_LINK_HEADER,
+	AI_CATALOG_MEDIA_TYPE,
+	buildAiCatalog,
 	buildMcpProtectedResourceMetadata,
 	buildMcpServerCard,
+	buildSep2127ServerCard,
+	MCP_SERVER_CARD_MEDIA_TYPE,
+	MCP_SERVER_CARD_SUFFIX,
 } from "../app/lib/agent-readiness";
 import type { McpToolContext } from "../app/lib/mcp/auth";
 import { authenticateMcp, MCP_AUTH_ERRORS } from "../app/lib/mcp/auth";
@@ -44,6 +49,22 @@ import { checkRateLimit } from "../app/lib/rate-limiter.server";
 import { MCP_SERVER_VERSION } from "../app/lib/version";
 
 const MCP_SERVER_CARD_PATH = "/.well-known/mcp/server-card.json";
+/** SEP-2127 card: the streamable-HTTP URL plus `/server-card` (#24). */
+const SEP2127_SERVER_CARD_PATH = `/mcp${MCP_SERVER_CARD_SUFFIX}`;
+const AI_CATALOG_PATH = "/.well-known/ai-catalog.json";
+
+/** A public discovery document: CORS for browsers, cached for an hour. */
+function discoveryDocument(body: unknown, contentType: string): Response {
+	return withMcpCors(
+		new Response(JSON.stringify(body), {
+			headers: {
+				...MCP_CORS_HEADERS,
+				"Content-Type": contentType,
+				"Cache-Control": "public, max-age=3600",
+			},
+		}),
+	);
+}
 
 /** Main-app URL for this MCP host (mcp.example.com -> example.com). */
 function appOriginRequest(url: URL): Request {
@@ -177,6 +198,20 @@ export default {
 								"Cache-Control": "public, max-age=3600",
 							},
 						}),
+					);
+				}
+
+				if (url.pathname === SEP2127_SERVER_CARD_PATH) {
+					return discoveryDocument(
+						buildSep2127ServerCard(request),
+						MCP_SERVER_CARD_MEDIA_TYPE,
+					);
+				}
+
+				if (url.pathname === AI_CATALOG_PATH) {
+					return discoveryDocument(
+						buildAiCatalog(request),
+						AI_CATALOG_MEDIA_TYPE,
 					);
 				}
 

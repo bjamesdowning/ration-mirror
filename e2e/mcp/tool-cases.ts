@@ -112,7 +112,7 @@ export const TOOL_CASES: ToolCase[] = [
 			expect(context).not.toHaveProperty("keyPrefix");
 			// A readable key name survives; opaque ones are dropped.
 			expect(context.keyName).toBe("MCP e2e");
-			// Gap 1: a fingerprint of this caller's tools/list.
+			// Gap 1, v1.13.1 finding 1: the build-time tools/list hash.
 			expect(String(record(context.versions).toolsList)).toMatch(
 				/^[0-9a-f]{16}$/,
 			);

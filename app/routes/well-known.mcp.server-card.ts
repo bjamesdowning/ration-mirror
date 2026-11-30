@@ -1,27 +1,9 @@
 import { buildMcpServerCard } from "~/lib/agent-readiness";
+import { TOOLS_LIST_HASH } from "~/lib/mcp/tools-list-hash";
 
-async function toolsListFingerprint(env: Cloudflare.Env | undefined) {
-	if (!env) return null;
-	try {
-		const { anonymousToolsListFingerprint } = await import(
-			"~/lib/mcp/tools-fingerprint"
-		);
-		return await anonymousToolsListFingerprint(env);
-	} catch {
-		return null;
-	}
-}
-
-export async function loader({
-	request,
-	context,
-}: {
-	request: Request;
-	context?: { cloudflare?: { env?: Cloudflare.Env } };
-}) {
-	const fingerprint = await toolsListFingerprint(context?.cloudflare?.env);
+export async function loader({ request }: { request: Request }) {
 	return Response.json(
-		buildMcpServerCard(request, { toolsListFingerprint: fingerprint }),
+		buildMcpServerCard(request, { toolsListFingerprint: TOOLS_LIST_HASH }),
 		{
 			headers: {
 				"Cache-Control": "public, max-age=3600",

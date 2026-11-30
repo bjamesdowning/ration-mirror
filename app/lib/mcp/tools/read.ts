@@ -92,6 +92,7 @@ import {
 	type McpToolsEnv,
 	registerSharedMcpTool,
 } from "../tool-runtime";
+import { TOOLS_LIST_HASH } from "../tools-list-hash";
 
 const MAX_PAGE_LIMIT = 200;
 const SUPPLY_LIST_PAGE_DEFAULT = 50;
@@ -352,7 +353,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 					),
 					versions: {
 						mcp: MCP_SERVER_VERSION,
-						toolsList: await currentToolsListFingerprint(env),
+						toolsList: TOOLS_LIST_HASH,
 					},
 					note: "For detailed pantry/manifest/supply status call get_kitchen_summary.",
 					...(nutritionNotes.length > 0 ? { nutritionNotes } : {}),
@@ -1261,23 +1262,6 @@ export function createReadToolDefs(env: McpToolsEnv) {
 			},
 		}),
 	];
-}
-
-/**
- * Fingerprint of the caller's own tools/list (gap 1). Loaded lazily: the
- * fingerprint module imports the tool registry, which imports this file.
- */
-async function currentToolsListFingerprint(
-	env: McpToolsEnv,
-): Promise<string | null> {
-	try {
-		const { toolsListFingerprintForEnv } = await import("../tools-fingerprint");
-		return await toolsListFingerprintForEnv(
-			env as unknown as Parameters<typeof toolsListFingerprintForEnv>[0],
-		);
-	} catch {
-		return null;
-	}
 }
 
 export function registerReadTools(server: McpServer, env: McpToolsEnv): void {

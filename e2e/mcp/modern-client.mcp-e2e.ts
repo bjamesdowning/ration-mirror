@@ -191,6 +191,22 @@ describe("discovery documents (#24)", () => {
 		expect(JSON.stringify(card)).not.toContain("search_ingredients");
 	});
 
+	it("the older card and get_context carry the same tools/list hash (v1.13.1 finding 1)", async () => {
+		const response = await fetch(
+			new URL("/.well-known/mcp/server-card.json", url),
+		);
+		expect(response.status).toBe(200);
+		const card = (await response.json()) as {
+			toolsList?: { fingerprint?: string };
+		};
+		const client = await modernClient();
+		const context = structured(
+			await client.callTool({ name: "get_context", arguments: {} }),
+		) as { data?: { versions?: { toolsList?: string } } };
+		expect(card.toolsList?.fingerprint).toMatch(/^[0-9a-f]{16}$/);
+		expect(context.data?.versions?.toolsList).toBe(card.toolsList?.fingerprint);
+	});
+
 	it("lists the card in /.well-known/ai-catalog.json", async () => {
 		const response = await fetch(new URL("/.well-known/ai-catalog.json", url));
 		expect(response.status).toBe(200);

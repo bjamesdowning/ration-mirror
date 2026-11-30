@@ -7,7 +7,12 @@
 	},
 	"files": {
 		"ignoreUnknown": false,
-		"includes": ["**", "!app/app.css", "!drizzle/meta"]
+		"includes": [
+			"**",
+			"!app/app.css",
+			"!drizzle/meta",
+			"!app/lib/mcp/__tests__/__golden__"
+		]
 	},
 	"formatter": {
 		"enabled": true,

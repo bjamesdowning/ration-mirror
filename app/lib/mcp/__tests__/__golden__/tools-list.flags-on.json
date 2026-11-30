@@ -1,0 +1,3547 @@
+[
+	{
+		"name": "add_cargo_item",
+		"title": "Add Cargo item",
+		"description": "Add one Cargo item (no credits). An exact name merges into the existing line. For 2+ items or a receipt, use preview_inventory_import then apply_inventory_import. quantity > 0. Optional nutrition is per 100 g or 100 ml as on the label, never per package; energyKcal, proteinG, fatG, carbsG required, the rest optional. Without nutrition, USDA is matched from the name; a weak or missing match leaves item.nutritionWarnings (low_confidence or no_nutrition): fix with search_foods then set_nutrition_match, or send label values. Odd numbers are saved and flagged in nutritionWarnings; confirm them with the person.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"type": "string",
+					"minLength": 1
+				},
+				"quantity": {
+					"type": "number",
+					"exclusiveMinimum": 0
+				},
+				"unit": {
+					"type": "string",
+					"minLength": 1,
+					"description": "Unit: g, kg, ml, l, unit, or an alias such as grams or cups (see ration://units)."
+				},
+				"domain": {
+					"default": "food",
+					"type": "string",
+					"enum": [
+						"food",
+						"household",
+						"alcohol"
+					]
+				},
+				"tags": {
+					"default": [],
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"expiresAt": {
+					"type": "string"
+				},
+				"nutrition": {
+					"description": "Per 100 g (or 100 ml) from the label's per-100 g column, never per serving or package. Required: energyKcal, proteinG, fatG, carbsG; omit unknown optional fields. gramsPerUnit for counted items.",
+					"type": "object",
+					"properties": {
+						"energyKcal": {
+							"type": "number",
+							"description": "Required. kcal per 100 g."
+						},
+						"proteinG": {
+							"type": "number",
+							"description": "Required. g per 100 g."
+						},
+						"fatG": {
+							"type": "number",
+							"description": "Required. g per 100 g."
+						},
+						"carbsG": {
+							"type": "number",
+							"description": "Required. g per 100 g (carbG accepted)."
+						},
+						"fiberG": {
+							"type": "number"
+						},
+						"sugarG": {
+							"type": "number"
+						},
+						"satFatG": {
+							"type": "number"
+						},
+						"sodiumMg": {
+							"type": "number",
+							"description": "mg per 100 g."
+						},
+						"saltG": {
+							"type": "number"
+						},
+						"gramsPerUnit": {
+							"type": "number",
+							"description": "Grams in one counted unit (piece, can)."
+						}
+					}
+				}
+			},
+			"required": [
+				"name",
+				"quantity",
+				"unit"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "add_meal_plan_entry",
+		"title": "Add Manifest entry",
+		"description": "Add one Meal to the Manifest on a date and slot. For 2+ entries use commit_manifest_plan.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"mealId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"date": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"slotType": {
+					"type": "string",
+					"enum": [
+						"breakfast",
+						"lunch",
+						"dinner",
+						"snack"
+					]
+				},
+				"servingsOverride": {
+					"type": "integer",
+					"exclusiveMinimum": 0
+				},
+				"notes": {
+					"type": "string",
+					"maxLength": 500
+				}
+			},
+			"required": [
+				"mealId",
+				"date",
+				"slotType"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "add_supply_item",
+		"title": "Add Supply Item",
+		"description": "Add a Supply Item to the Live Supply List, or to a saved list with listId. Pass cargoId to link the line to a Cargo item so docking merges into it. Does not check off or dock.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"type": "string",
+					"minLength": 1
+				},
+				"quantity": {
+					"type": "number",
+					"exclusiveMinimum": 0
+				},
+				"unit": {
+					"description": "Unit: g, kg, ml, l, unit, or an alias such as grams or cups (see ration://units).",
+					"type": "string"
+				},
+				"domain": {
+					"default": "food",
+					"type": "string",
+					"enum": [
+						"food",
+						"household",
+						"alcohol"
+					]
+				},
+				"listId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"cargoId": {
+					"description": "Cargo item this restocks; docking merges into it.",
+					"type": "string",
+					"format": "uuid"
+				}
+			},
+			"required": [
+				"name"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "adjust_cargo_item",
+		"title": "Adjust Cargo quantity",
+		"description": "Change a Cargo item's quantity by a relative delta (delta:-2 when used or wasted). Floors at 0; the line stays. For something the person ate, use quick_eat_cargo. Pass itemId, or name: exact name first, then singular/plural, then one line with the same food name. A semantic match counts only at or above 0.78, only when the names agree ('rice' is never 'Rice vinegar'), and only with no rival within 0.03; otherwise candidates come back and nothing changes. To set an absolute quantity (including 0), use update_cargo_item.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"itemId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"name": {
+					"description": "Used when itemId is unknown. An exact name wins (case, accents and spacing ignored). Semantic matches below 0.78, or whose name does not agree, are not applied.",
+					"type": "string",
+					"minLength": 1
+				},
+				"delta": {
+					"type": "number",
+					"description": "Relative change; negative to consume, positive to add stock."
+				},
+				"unit": {
+					"description": "Unit: g, kg, ml, l, unit, or an alias such as grams or cups (see ration://units).",
+					"type": "string"
+				}
+			},
+			"required": [
+				"delta"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "apply_inventory_import",
+		"title": "Apply Cargo import",
+		"description": "Commit a Cargo import previewed with preview_inventory_import (previewToken valid 15 minutes). Call only after the person saw the preview. May merge into or overwrite Cargo lines. Idempotent via idempotencyKey. Returns createdIds and updatedIds (Cargo ids).",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"previewToken": {
+					"type": "string",
+					"minLength": 8,
+					"description": "Token from preview_inventory_import."
+				},
+				"idempotencyKey": {
+					"type": "string",
+					"minLength": 8,
+					"maxLength": 128,
+					"description": "Stable client key (e.g. UUID) for safe retries."
+				},
+				"confirm": {
+					"description": "Optional. false changes nothing.",
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"previewToken",
+				"idempotencyKey"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "apply_inventory_remove",
+		"title": "Apply Cargo removal",
+		"description": "Permanently delete the Cargo lines previewed with preview_inventory_remove (previewToken valid 15 minutes). Call only after the person saw the preview. Idempotent via idempotencyKey.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"previewToken": {
+					"type": "string",
+					"minLength": 8,
+					"description": "Token from preview_inventory_remove."
+				},
+				"idempotencyKey": {
+					"type": "string",
+					"minLength": 8,
+					"maxLength": 128,
+					"description": "Stable client key (e.g. UUID) for safe retries."
+				},
+				"confirm": {
+					"description": "Optional. false changes nothing.",
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"previewToken",
+				"idempotencyKey"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "archive_supply_list",
+		"title": "Archive Supply List",
+		"description": "Archive a saved Supply List. The Live list cannot be archived.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"listId": {
+					"type": "string",
+					"format": "uuid"
+				}
+			},
+			"required": [
+				"listId"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "clear_active_meals",
+		"title": "Clear selected Meals",
+		"description": "Clear every selected Meal in the Galley. Destructive: pass confirm:true.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"confirm": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"confirm"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "clear_health_export",
+		"title": "Turn off Health export",
+		"description": "Ask the person's iPhone to delete the Apple Health samples Ration wrote for them. Pass confirm:true. Turning export off is separate.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"confirm": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"confirm"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "clear_manifest_intake",
+		"title": "Clear Manifest eaten log",
+		"description": "Remove the caller's eaten Fuel entries for cooked Manifest entries, using operationKey. Does not uncook or restore Cargo. Destructive: pass confirm:true.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"entryIds": {
+					"minItems": 1,
+					"maxItems": 50,
+					"type": "array",
+					"items": {
+						"type": "string",
+						"format": "uuid"
+					}
+				},
+				"confirm": {
+					"type": "boolean"
+				},
+				"operationKey": {
+					"type": "string",
+					"format": "uuid"
+				}
+			},
+			"required": [
+				"entryIds",
+				"confirm",
+				"operationKey"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "clear_nutrition_goal",
+		"title": "Clear nutrition goals",
+		"description": "Close the caller's open nutrition goals as of asOfDate (default the kitchen's today), using operationKey. Destructive: pass confirm:true.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"confirm": {
+					"type": "boolean"
+				},
+				"asOfDate": {
+					"description": "Calendar date to close goals as of (default: kitchen local today, or UTC when no zone is stored)",
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"operationKey": {
+					"type": "string",
+					"format": "uuid"
+				}
+			},
+			"required": [
+				"confirm",
+				"operationKey"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "clear_nutrition_match",
+		"title": "Forget USDA food for a Cargo name",
+		"description": "Forget the remembered USDA food for a Cargo name, so new Cargo with that name is matched again. Existing Cargo keeps its nutrition. Pass confirm:true.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 200,
+					"description": "Cargo name, or name from list_nutrition_matches"
+				},
+				"confirm": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"name"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "commit_manifest_plan",
+		"title": "Commit Manifest plan",
+		"description": "Write a confirmed Manifest schedule (max 50 entries), optionally syncing Supply. Use for filling a week. Pass confirm:true.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"entries": {
+					"minItems": 1,
+					"maxItems": 50,
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"mealId": {
+								"type": "string",
+								"format": "uuid"
+							},
+							"date": {
+								"type": "string",
+								"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+							},
+							"slotType": {
+								"type": "string",
+								"enum": [
+									"breakfast",
+									"lunch",
+									"dinner",
+									"snack"
+								]
+							},
+							"servingsOverride": {
+								"anyOf": [
+									{
+										"type": "integer",
+										"exclusiveMinimum": 0
+									},
+									{
+										"type": "null"
+									}
+								]
+							},
+							"notes": {
+								"anyOf": [
+									{
+										"type": "string",
+										"maxLength": 500
+									},
+									{
+										"type": "null"
+									}
+								]
+							}
+						},
+						"required": [
+							"mealId",
+							"date",
+							"slotType"
+						]
+					}
+				},
+				"syncSupply": {
+					"default": false,
+					"type": "boolean"
+				},
+				"confirm": {
+					"type": "boolean",
+					"description": "Set true to confirm the schedule after the user agrees."
+				}
+			},
+			"required": [
+				"entries",
+				"confirm"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "complete_supply_list",
+		"title": "Complete Supply List",
+		"description": "Dock bought Supply Items from the Live list into Cargo and remove them from the list (all bought items, or only itemIds). Each item merges into its linked Cargo item, else a Cargo line with the same name, else the same food in the same unit family; otherwise a new Cargo line is created. Each item reports matchedBy (linked_item, exact_name, contained_name, similar_name, or null when created) and mergedInto or created {id, name}; new lines carry nutritionOutcome. USDA nutrition for new lines is looked up after the dock (nutritionOutcome.status pending with a nutrition_pending warning); read the line again with get_cargo_item for the result. Idempotent: the reply carries operationKey (yours, or one derived from itemIds); a retry with the same operationKey, or the same itemIds, returns the first reply with replayed:true and docks nothing again. On timeout_ambiguous, retry with that operationKey. Destructive: pass confirm:true.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"confirm": {
+					"type": "boolean"
+				},
+				"listId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"itemIds": {
+					"description": "Only dock these bought Supply Items; others stay on the list.",
+					"minItems": 1,
+					"maxItems": 200,
+					"type": "array",
+					"items": {
+						"type": "string",
+						"format": "uuid"
+					}
+				},
+				"operationKey": {
+					"description": "Idempotency key (UUID). Reuse it to retry; a replay returns the first reply. Without it, a key is derived from listId + itemIds when itemIds is set.",
+					"type": "string",
+					"format": "uuid"
+				}
+			},
+			"required": [
+				"confirm"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "consume_meal",
+		"title": "Cook Meal from Cargo",
+		"description": "Cook a Galley Meal and deduct its Ingredients from Cargo; may also add a cooked entry to today's Manifest. Logs no Fuel entry: when offerPersonalLog is true, ask first, then use log_manifest_intake.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"mealId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"servings": {
+					"type": "integer",
+					"exclusiveMinimum": 0
+				},
+				"confirmInsufficient": {
+					"type": "boolean"
+				},
+				"date": {
+					"description": "YYYY-MM-DD for the Manifest bridge (defaults to the kitchen's local today, or today UTC when no zone is stored).",
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"slotType": {
+					"type": "string",
+					"enum": [
+						"breakfast",
+						"lunch",
+						"dinner",
+						"snack"
+					]
+				}
+			},
+			"required": [
+				"mealId"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "cook_manifest_entries",
+		"title": "Cook Manifest entries",
+		"description": "Cook Manifest entries: deduct Cargo once and mark them cooked. Logs no Fuel entry. When Cargo is short it returns requiresConfirmation; retry with confirmInsufficient:true after the person agrees.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"entryIds": {
+					"minItems": 1,
+					"maxItems": 50,
+					"type": "array",
+					"items": {
+						"type": "string",
+						"format": "uuid"
+					}
+				},
+				"confirmInsufficient": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"entryIds"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "create_meal",
+		"title": "Create Meal",
+		"description": "Create a Meal in the Galley from a complete structured Meal (Ingredients, directions, servings). No credits. For a link, read the page or caption yourself and pass the structured Meal; Copilot users should use Galley Import.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"meal": {
+					"type": "object",
+					"properties": {
+						"domain": {
+							"default": "food",
+							"type": "string",
+							"enum": [
+								"food",
+								"household",
+								"alcohol"
+							]
+						},
+						"description": {
+							"type": "string"
+						},
+						"equipment": {
+							"default": [],
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"servings": {
+							"default": 1,
+							"type": "integer",
+							"minimum": 1
+						},
+						"prepTime": {
+							"type": "integer",
+							"minimum": 0
+						},
+						"cookTime": {
+							"type": "integer",
+							"minimum": 0
+						},
+						"customFields": {
+							"default": {},
+							"type": "object",
+							"additionalProperties": {
+								"type": "string"
+							}
+						},
+						"tags": {
+							"maxItems": 10,
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"name": {
+							"type": "string",
+							"minLength": 1
+						},
+						"directions": {
+							"description": "Cooking steps as one string, one step per line. A JSON array of step strings is also accepted.",
+							"type": "string"
+						},
+						"ingredients": {
+							"type": "array",
+							"items": {
+								"type": "object",
+								"properties": {
+									"ingredientName": {
+										"type": "string",
+										"minLength": 1
+									},
+									"quantity": {
+										"type": "number",
+										"minimum": 0
+									},
+									"unit": {
+										"type": "string",
+										"minLength": 1,
+										"description": "Unit: g, kg, ml, l, unit, or an alias such as grams or cups (see ration://units)."
+									},
+									"cargoId": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"isOptional": {
+										"default": false,
+										"type": "boolean"
+									},
+									"orderIndex": {
+										"default": 0,
+										"type": "number"
+									}
+								},
+								"required": [
+									"ingredientName",
+									"quantity",
+									"unit"
+								]
+							}
+						}
+					},
+					"required": [
+						"name"
+					]
+				}
+			},
+			"required": [
+				"meal"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "create_supply_list",
+		"title": "Create Supply List",
+		"description": "Create a saved or template Supply List.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 100
+				},
+				"kind": {
+					"type": "string",
+					"enum": [
+						"saved",
+						"template"
+					]
+				}
+			},
+			"required": [
+				"name"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "delete_meal",
+		"title": "Delete Meal",
+		"description": "Delete a Meal from the Galley, with its Ingredients, tags and Manifest entries. Destructive: pass confirm:true.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"mealId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"confirm": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"mealId",
+				"confirm"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "delete_saved_food",
+		"title": "Delete saved food",
+		"description": "Delete one of the caller's saved foods. Past Fuel entries keep their copied name and numbers. Pass confirm:true.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"savedFoodId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"confirm": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"savedFoodId",
+				"confirm"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "duplicate_supply_list",
+		"title": "Duplicate Supply List",
+		"description": "Copy a Supply List into a saved or template list.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"listId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"name": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 100
+				},
+				"kind": {
+					"type": "string",
+					"enum": [
+						"saved",
+						"template"
+					]
+				}
+			},
+			"required": [
+				"listId"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_billing_summary",
+		"title": "Get billing summary",
+		"description": "The caller's plan, renewal or end date, credit balance, kitchen role, store, and billing links. Use for questions about subscription, credits or limits.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_cargo_item",
+		"title": "Get Cargo item",
+		"description": "One Cargo item by id: name, quantity, unit, domain, tags, expiresAt and nutrition. nutrition.per100g is authoritative; perServing covers serving.basis (household_portion, one_unit, package_total for the whole stock, or per_100g when only per100g is known). serving.grams is mass (ml/l stock at the food density); serving.ml is the volume as entered. Scale from per100g when you know the grams eaten. Confirm any nutritionWarnings with the person.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"itemId": {
+					"type": "string",
+					"format": "uuid",
+					"description": "Cargo item id"
+				}
+			},
+			"required": [
+				"itemId"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_context",
+		"title": "Get context",
+		"description": "Call first. Returns how the caller signed in (authMethod; keyName only for a named API key, OAuth sign-ins usually have no keyName), scopes, capabilities, onboarding, plan and credits, today's dates, versions (versions.toolsList fingerprints the current tool list; if it differs from the list you cached, list tools again), and next steps. It returns no kitchen, user, or key ids. For kitchen status use get_kitchen_summary.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_expired_items",
+		"title": "Get expired Cargo",
+		"description": "All Cargo items whose expiry date is before today (UTC days). Optional daysBack limits the lookback.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"daysBack": {
+					"description": "Optional UTC calendar days lookback filter (max 90). Omit for all expired items.",
+					"type": "integer",
+					"exclusiveMinimum": 0,
+					"maximum": 90
+				}
+			}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_expiring_items",
+		"title": "Get expiring Cargo",
+		"description": "Cargo items expiring from today through N days ahead (UTC days; default the person's alert window). Already expired items are in get_expired_items.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"days": {
+					"description": "Lookahead window in UTC calendar days (defaults to user expirationAlertDays, usually 7)",
+					"type": "integer",
+					"exclusiveMinimum": 0,
+					"maximum": 90
+				}
+			}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_health_export_preview",
+		"title": "Preview Health export",
+		"description": "Preview the Fuel entries the caller could export to Apple Health: one sample per nutrient per food, estimates marked, entries with missing or odd numbers left out. Writes nothing.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"cursor": {
+					"type": "object",
+					"properties": {
+						"written": {
+							"type": "object",
+							"additionalProperties": {
+								"type": "integer",
+								"minimum": 0
+							}
+						},
+						"deleted": {
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						}
+					}
+				}
+			}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_health_export_status",
+		"title": "Get Health export status",
+		"description": "The caller's Apple Health export switch: off, needs_device_permission, denied, or on. The iPhone writes the samples.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_kitchen_events",
+		"title": "Get kitchen events",
+		"description": "Flight Recorder timeline (cooks, docks, expiries, jettisons), filterable and cursor-paginated. Use for 'what did I cook last month?'.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"types": {
+					"description": "Filter to specific event types. Available: galley_cooked, manifest_consumed, manifest_cooked, supply_docked, cargo_expired, cargo_jettisoned",
+					"minItems": 1,
+					"maxItems": 6,
+					"type": "array",
+					"items": {
+						"type": "string",
+						"enum": [
+							"galley_cooked",
+							"manifest_consumed",
+							"manifest_cooked",
+							"supply_docked",
+							"cargo_expired",
+							"cargo_jettisoned"
+						]
+					}
+				},
+				"from": {
+					"description": "Inclusive ISO-8601 start of window",
+					"type": "string",
+					"format": "date-time"
+				},
+				"to": {
+					"description": "Inclusive ISO-8601 end of window",
+					"type": "string",
+					"format": "date-time"
+				},
+				"limit": {
+					"description": "Page size (default 50, max 100)",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 100
+				},
+				"cursor": {
+					"description": "Pagination cursor from a previous nextCursor value (format occurredAtISO|id)",
+					"type": "string"
+				}
+			}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_kitchen_stats",
+		"title": "Get kitchen stats",
+		"description": "Flight Recorder totals for a window: counts by event type, top cooked Meals, and cooked, docked, expired and jettisoned totals.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"window": {
+					"description": "Aggregation window (default 7d)",
+					"type": "string",
+					"enum": [
+						"7d",
+						"30d",
+						"90d",
+						"365d"
+					]
+				}
+			}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_kitchen_summary",
+		"title": "Get kitchen summary",
+		"description": "One-call snapshot: dates, plan and capacity, Cargo stats with expiring and expired previews, Manifest entries and the Live Supply List. Manifest status is planned or cooked; cooking is not eating. With nutrition read scope and consent it adds the caller's own personalNutritionToday and loggedByYou.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"manifestDays": {
+					"default": 1,
+					"description": "Meal plan lookahead in UTC calendar days starting today (default 1, max 7)",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 7
+				}
+			}
+		},
+		"outputSchema": {
+			"type": "object",
+			"properties": {
+				"ok": {
+					"type": "boolean",
+					"const": true
+				},
+				"tool": {
+					"type": "string"
+				},
+				"data": {
+					"type": "object"
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"meta": {
+					"type": "object"
+				},
+				"outcome": {
+					"type": "string"
+				},
+				"requestId": {
+					"type": "string"
+				},
+				"operationId": {
+					"type": "string"
+				},
+				"retryable": {
+					"type": "boolean"
+				},
+				"retryAfterMs": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"ok",
+				"tool",
+				"data"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_meal",
+		"title": "Get Meal",
+		"description": "One Galley Meal by id, with directions, Ingredients, equipment and nutrition attributions. Confirm any nutritionWarnings with the person.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"mealId": {
+					"type": "string",
+					"format": "uuid",
+					"description": "Meal id from list_meals"
+				}
+			},
+			"required": [
+				"mealId"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_meal_plan",
+		"title": "Get Manifest",
+		"description": "The Manifest: scheduled Meals by date and slot for days (defaults to 7, max 14) from startDate (default the kitchen's today, or today UTC without a zone). status is planned or cooked. Cooking is not eating. gramsPerServing (when known) converts plated grams for log_manifest_intake; never invent it. With nutrition read scope and consent, entries include the caller's personalIntake and loggedByYou.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"startDate": {
+					"description": "Window start (YYYY-MM-DD). Defaults to the kitchen's local today, or today UTC when no kitchen time zone is stored.",
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"days": {
+					"default": 7,
+					"description": "Inclusive day count from startDate. Defaults to 7, max 14.",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 14
+				}
+			}
+		},
+		"outputSchema": {
+			"type": "object",
+			"properties": {
+				"ok": {
+					"type": "boolean",
+					"const": true
+				},
+				"tool": {
+					"type": "string"
+				},
+				"data": {
+					"anyOf": [
+						{
+							"type": "object",
+							"properties": {
+								"planId": {
+									"type": "string"
+								},
+								"planName": {
+									"type": [
+										"string",
+										"null"
+									]
+								},
+								"startDate": {
+									"type": "string"
+								},
+								"endDate": {
+									"type": "string"
+								},
+								"entries": {
+									"type": "array",
+									"items": {
+										"type": "object"
+									}
+								}
+							},
+							"required": [
+								"planId",
+								"startDate",
+								"endDate",
+								"entries"
+							]
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"meta": {
+					"type": "object"
+				},
+				"outcome": {
+					"type": "string"
+				},
+				"requestId": {
+					"type": "string"
+				},
+				"operationId": {
+					"type": "string"
+				},
+				"retryable": {
+					"type": "boolean"
+				},
+				"retryAfterMs": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"ok",
+				"tool",
+				"data"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_nutrition_summary",
+		"title": "Get nutrition summary",
+		"description": "The caller's daily nutrition totals (energy, macros, fibre) for from..to (default the kitchen's today), with the active goal. For 'how much is left' read vsGoal (last day) or days[].vsGoal; do not subtract yourself. Totals may include Fuel entries logged in other kitchens. Not the iPhone Macros averages. Not medical advice.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"from": {
+					"description": "Inclusive start date (defaults to the kitchen's local today, or today UTC when no zone is stored)",
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"to": {
+					"description": "Inclusive end date (defaults to the kitchen's local today, or today UTC when no zone is stored)",
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				}
+			}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_supply_list",
+		"title": "Get Supply List",
+		"description": "The Live Supply List, or a saved list with listId. Cursor-paginated (default 50, max 100). Item ids feed update_supply_item, mark_supply_purchased_bulk, remove_supply_item and complete_supply_list.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"listId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"limit": {
+					"description": "Page size (default 50, max 100)",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 100
+				},
+				"cursor": {
+					"description": "Cursor from a previous response's meta.nextCursor",
+					"type": "string"
+				},
+				"includeSourceMeals": {
+					"description": "Include source meal names on each line. Default false.",
+					"type": "boolean"
+				}
+			}
+		},
+		"outputSchema": {
+			"type": "object",
+			"properties": {
+				"ok": {
+					"type": "boolean",
+					"const": true
+				},
+				"tool": {
+					"type": "string"
+				},
+				"data": {
+					"anyOf": [
+						{
+							"type": "object",
+							"properties": {
+								"id": {
+									"type": "string"
+								},
+								"name": {
+									"type": "string"
+								},
+								"items": {
+									"type": "array",
+									"items": {
+										"type": "object"
+									}
+								}
+							},
+							"required": [
+								"id",
+								"name",
+								"items"
+							]
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"meta": {
+					"type": "object"
+				},
+				"outcome": {
+					"type": "string"
+				},
+				"requestId": {
+					"type": "string"
+				},
+				"operationId": {
+					"type": "string"
+				},
+				"retryable": {
+					"type": "boolean"
+				},
+				"retryAfterMs": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"ok",
+				"tool",
+				"data"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "get_user_preferences",
+		"title": "Get preferences",
+		"description": "The caller's allergens, expirationAlertDays, theme, Manifest defaults and other settings.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "import_inventory_csv",
+		"title": "Import Cargo CSV",
+		"description": "Import Cargo from a CSV string (max 1 MB) in one call. For large or untrusted input use preview_inventory_import. May add or overwrite Cargo: pass confirm:true.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"csv": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 1048576
+				},
+				"idempotencyKey": {
+					"type": "string",
+					"minLength": 8,
+					"maxLength": 128
+				},
+				"confirm": {
+					"type": "boolean",
+					"description": "Set true to confirm the import after the user agrees."
+				}
+			},
+			"required": [
+				"csv",
+				"idempotencyKey",
+				"confirm"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "list_inventory",
+		"title": "List Cargo",
+		"description": "Cargo items, cursor-paginated (default 100, max 200); keep the same filters with a cursor. Filters: expiry (UTC), nameContains, tag; sort by expiresAt. Includes nutrition unless includeNutrition:false. Confirm any nutritionWarnings with the person.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"domain": {
+					"description": "Filter by domain",
+					"type": "string",
+					"enum": [
+						"food",
+						"household",
+						"alcohol"
+					]
+				},
+				"limit": {
+					"description": "Page size (default 100, max 200)",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 200
+				},
+				"cursor": {
+					"description": "Cursor from a previous response's meta.nextCursor",
+					"type": "string"
+				},
+				"expiresBefore": {
+					"description": "Include items expiring on or before this UTC date",
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"expiresAfter": {
+					"description": "Include items expiring on or after this UTC date",
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"sortBy": {
+					"default": "createdAt",
+					"description": "Sort order: createdAt (newest first) or expiresAt (soonest first; omits items without expiry)",
+					"type": "string",
+					"enum": [
+						"createdAt",
+						"expiresAt"
+					]
+				},
+				"nameContains": {
+					"description": "Only items whose name contains this text (case-insensitive)",
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 100
+				},
+				"tag": {
+					"description": "Only items carrying this tag slug (e.g. dairy)",
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 64
+				},
+				"includeNutrition": {
+					"description": "Include each item's nutrition snapshot (default true). Pass false to keep the page small.",
+					"type": "boolean"
+				}
+			}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "list_meals",
+		"title": "List Meals",
+		"description": "Galley index, cursor-paginated (default 100, max 200): id, name, type, servings, domain, tags and per-serving nutrition. includeIngredients adds Ingredients; directions are on get_meal.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"tag": {
+					"type": "string"
+				},
+				"domain": {
+					"type": "string",
+					"enum": [
+						"food",
+						"household",
+						"alcohol"
+					]
+				},
+				"limit": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 200
+				},
+				"cursor": {
+					"type": "string"
+				},
+				"includeIngredients": {
+					"description": "Default false. False omits ingredients. True includes ingredient lines.",
+					"type": "boolean"
+				}
+			}
+		},
+		"outputSchema": {
+			"type": "object",
+			"properties": {
+				"ok": {
+					"type": "boolean",
+					"const": true
+				},
+				"tool": {
+					"type": "string"
+				},
+				"data": {
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string"
+							},
+							"name": {
+								"type": "string"
+							},
+							"type": {
+								"type": "string"
+							},
+							"servings": {
+								"type": "number"
+							},
+							"domain": {
+								"type": "string"
+							},
+							"tags": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"nutritionStatus": {
+								"type": "string"
+							},
+							"nutrition": {
+								"type": "object"
+							},
+							"ingredients": {
+								"type": "array",
+								"items": {
+									"type": "object"
+								}
+							}
+						},
+						"required": [
+							"id",
+							"name"
+						]
+					}
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"meta": {
+					"type": "object"
+				},
+				"outcome": {
+					"type": "string"
+				},
+				"requestId": {
+					"type": "string"
+				},
+				"operationId": {
+					"type": "string"
+				},
+				"retryable": {
+					"type": "boolean"
+				},
+				"retryAfterMs": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"ok",
+				"tool",
+				"data"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "list_nutrition_intakes",
+		"title": "List Daily Fuel and eaten logs",
+		"description": "The caller's Fuel entries and eaten Manifest servings for a UTC date range, cursor-paginated (default 100, max 200). May include entries from other kitchens. Confirm very large values with the person. Not medical advice.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"from": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+					"description": "Inclusive UTC start date"
+				},
+				"to": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+					"description": "Inclusive UTC end date"
+				},
+				"limit": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 200
+				},
+				"cursor": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"from",
+				"to"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "list_nutrition_matches",
+		"title": "List remembered USDA foods",
+		"description": "The USDA foods remembered for Cargo names in this kitchen (set with set_nutrition_match): name, fdcId, description. Clear one with clear_nutrition_match.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "list_saved_foods",
+		"title": "List saved foods",
+		"description": "The caller's saved foods. Other household members' foods are not included.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "list_supply_lists",
+		"title": "List Supply Lists",
+		"description": "Live, saved, template and archived Supply Lists in this kitchen.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "log_diary_food",
+		"title": "Add Fuel entry",
+		"description": "Add a Fuel entry to the caller's Daily Fuel (what they ate). Does not change Cargo, Galley, Manifest or Supply. Needs approval and the person's consent. Pass name with energyKcal, proteinG, carbsG and fatG as given, or savedFoodId. To scale, pass per100g values with amount and unit; a unit without stored grams returns amount_unit_unavailable, so never invent grams. fuelDate (YYYY-MM-DD) logs on another day at local noon; a full day returns conflict fuel_daily_limit. Set estimated: true for numbers you estimated. Returns fuelEntryId. No credits. Not medical advice.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"savedFoodId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"name": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 120
+				},
+				"manifestDate": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"occurredAt": {
+					"type": "string",
+					"format": "date-time"
+				},
+				"slotType": {
+					"anyOf": [
+						{
+							"type": "string",
+							"enum": [
+								"breakfast",
+								"lunch",
+								"dinner",
+								"snack"
+							]
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"amount": {
+					"type": "number",
+					"exclusiveMinimum": 0
+				},
+				"unit": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 40
+				},
+				"energyKcal": {
+					"type": "number",
+					"minimum": 0
+				},
+				"proteinG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"carbsG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"fatG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"fiberG": {
+					"anyOf": [
+						{
+							"type": "number",
+							"minimum": 0
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"per100gEnergyKcal": {
+					"type": "number",
+					"minimum": 0
+				},
+				"per100gProteinG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"per100gCarbsG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"per100gFatG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"per100gFiberG": {
+					"anyOf": [
+						{
+							"type": "number",
+							"minimum": 0
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"fdcId": {
+					"type": "integer",
+					"exclusiveMinimum": 0
+				},
+				"idempotencyKey": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"operationKey": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"notes": {
+					"anyOf": [
+						{
+							"type": "string",
+							"maxLength": 280
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"estimated": {
+					"type": "boolean"
+				},
+				"fuelDate": {
+					"description": "Fuel day (YYYY-MM-DD). Logs at local noon on that day and counts against that day's limit. On update_diary_food, a different day moves the entry.",
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"fuelTimeZone": {
+					"description": "The person's IANA time zone, for example Europe/Dublin. Needed only when Fuel has no zone yet.",
+					"type": "string",
+					"maxLength": 64
+				}
+			},
+			"required": [
+				"idempotencyKey",
+				"operationKey"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "log_manifest_intake",
+		"title": "Log Manifest entry as eaten",
+		"description": "Log the caller's eaten servings of cooked Manifest entries as Fuel entries. Never deducts Cargo. Needs consent. Pass operationKey and portions [{entryId, servings or amount+unit, idempotencyKey, notes?}] (1-50); servings 0.01–100, or g/oz/serving when gramsPerServing is known. Returns one line per serving and the day totals. Not medical advice.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"portions": {
+					"minItems": 1,
+					"maxItems": 50,
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"entryId": {
+								"type": "string",
+								"format": "uuid"
+							},
+							"servings": {
+								"description": "Meal servings eaten (0.01–100). Use this or amount+unit.",
+								"type": "number",
+								"minimum": 0.01,
+								"maximum": 100
+							},
+							"amount": {
+								"description": "Eaten quantity in `unit` when not sending servings alone.",
+								"type": "number",
+								"exclusiveMinimum": 0
+							},
+							"unit": {
+								"description": "serving, g, or oz. Required with amount.",
+								"type": "string",
+								"enum": [
+									"serving",
+									"servings",
+									"g",
+									"oz"
+								]
+							},
+							"idempotencyKey": {
+								"type": "string",
+								"format": "uuid"
+							},
+							"notes": {
+								"anyOf": [
+									{
+										"type": "string",
+										"maxLength": 280
+									},
+									{
+										"type": "null"
+									}
+								]
+							}
+						},
+						"required": [
+							"entryId",
+							"idempotencyKey"
+						]
+					}
+				},
+				"operationKey": {
+					"type": "string",
+					"format": "uuid"
+				}
+			},
+			"required": [
+				"portions"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "lookup_food_barcode",
+		"title": "Look up food barcode",
+		"description": "Look up a packaged food barcode in USDA Branded Foods for a Fuel entry; only an exact GTIN match counts. A miss returns found:false and custom_add. Writes nothing.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"barcode": {
+					"type": "string",
+					"pattern": "^\\d+$"
+				}
+			},
+			"required": [
+				"barcode"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "manage_supply_staples",
+		"title": "Manage Supply staples",
+		"description": "List, add, update or delete kitchen staples used to seed saved Supply Lists.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"action": {
+					"type": "string",
+					"enum": [
+						"list",
+						"upsert",
+						"delete"
+					]
+				},
+				"stapleId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"name": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 200
+				},
+				"quantity": {
+					"type": "number",
+					"exclusiveMinimum": 0
+				},
+				"unit": {
+					"description": "Unit: g, kg, ml, l, unit, or an alias such as grams or cups (see ration://units).",
+					"type": "string"
+				},
+				"domain": {
+					"type": "string",
+					"enum": [
+						"food",
+						"household",
+						"alcohol"
+					]
+				}
+			},
+			"required": [
+				"action"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "mark_supply_purchased_bulk",
+		"title": "Mark Supply Items purchased",
+		"description": "Mark one or many Supply Items bought or not bought (max 50).",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"itemIds": {
+					"minItems": 1,
+					"maxItems": 50,
+					"type": "array",
+					"items": {
+						"type": "string",
+						"format": "uuid"
+					}
+				},
+				"purchased": {
+					"default": true,
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"itemIds"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "match_meals",
+		"title": "Match Meals to Cargo",
+		"description": "Galley Meals cookable from Cargo: strict (fully cookable) or delta (partial, with what is missing). Results carry servings, per-serving nutrition, and allergenFlags when allergens are set; allergenPolicy exclude drops unsafe Meals. maxEnergyKcal drops Meals above the cap (unknown kcal stays). Meals with no required Ingredients: never in strict, last in delta. Pair with get_nutrition_summary.vsGoal for 'what fits'.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"mode": {
+					"default": "strict",
+					"type": "string",
+					"enum": [
+						"strict",
+						"delta"
+					]
+				},
+				"minMatch": {
+					"default": 50,
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100
+				},
+				"limit": {
+					"default": 10,
+					"type": "integer",
+					"exclusiveMinimum": 0,
+					"maximum": 50
+				},
+				"tags": {
+					"type": "string"
+				},
+				"allergenPolicy": {
+					"default": "flag",
+					"description": "flag: include allergenFlags on each meal; exclude: omit meals matching user allergens",
+					"type": "string",
+					"enum": [
+						"flag",
+						"exclude"
+					]
+				},
+				"maxEnergyKcal": {
+					"description": "Exclude meals whose known per-serving energyKcal is greater than this cap. Unknown nutrition stays listed.",
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"maximum": 20000
+				}
+			}
+		},
+		"outputSchema": {
+			"type": "object",
+			"properties": {
+				"ok": {
+					"type": "boolean",
+					"const": true
+				},
+				"tool": {
+					"type": "string"
+				},
+				"data": {
+					"type": "array",
+					"items": {
+						"type": "object"
+					}
+				},
+				"warnings": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"meta": {
+					"type": "object"
+				},
+				"outcome": {
+					"type": "string"
+				},
+				"requestId": {
+					"type": "string"
+				},
+				"operationId": {
+					"type": "string"
+				},
+				"retryable": {
+					"type": "boolean"
+				},
+				"retryAfterMs": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"ok",
+				"tool",
+				"data"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "preview_inventory_import",
+		"title": "Preview Cargo import",
+		"description": "Dry-run a Cargo import of 2+ items (for example a receipt). Returns previewToken (15 minutes), totals, sample rows and warnings. Writes nothing. Item shape: ration://schemas/inventory-import.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"items": {
+					"minItems": 1,
+					"maxItems": 500,
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"id": {
+								"type": "string",
+								"format": "uuid"
+							},
+							"name": {
+								"type": "string",
+								"minLength": 1
+							},
+							"quantity": {
+								"type": "number",
+								"exclusiveMinimum": 0
+							},
+							"unit": {
+								"type": "string"
+							},
+							"domain": {
+								"default": "food",
+								"type": "string",
+								"enum": [
+									"food",
+									"household",
+									"alcohol"
+								]
+							},
+							"tags": {
+								"default": [],
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							},
+							"expiresAt": {
+								"type": "string"
+							}
+						},
+						"required": [
+							"name",
+							"quantity",
+							"unit"
+						]
+					}
+				}
+			},
+			"required": [
+				"items"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "preview_inventory_remove",
+		"title": "Preview Cargo removal",
+		"description": "Dry-run permanently deleting 2+ Cargo lines. Returns previewToken (15 minutes), totals, sample rows and warnings. Writes nothing. For one line use remove_cargo_item.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"itemIds": {
+					"minItems": 1,
+					"maxItems": 100,
+					"type": "array",
+					"items": {
+						"type": "string",
+						"format": "uuid"
+					}
+				}
+			},
+			"required": [
+				"itemIds"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "propose_manifest_plan",
+		"title": "Propose Manifest plan",
+		"description": "Read only: propose a week of Manifest entries from expiring Cargo and match_meals. Writes nothing. Meals with no required Ingredients are skipped (skippedNoIngredients). Then commit_manifest_plan after the person agrees.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"daysAhead": {
+					"default": 7,
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 14
+				},
+				"daysExpiring": {
+					"default": 10,
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 14
+				},
+				"minMatch": {
+					"default": 60,
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100
+				},
+				"mealsPerDay": {
+					"default": 1,
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 4
+				},
+				"slotType": {
+					"default": "dinner",
+					"type": "string",
+					"enum": [
+						"breakfast",
+						"lunch",
+						"dinner",
+						"snack"
+					]
+				}
+			}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "quick_eat_cargo",
+		"title": "Quick Eat from Cargo",
+		"description": "Record that the caller ate a Cargo item ('I just ate X'). Finds it by cargoId or name (exact, singular/plural, same food; a semantic match only at or above 0.78 with agreeing names and no rival within 0.03), else returns candidates and changes nothing. A missing line is created then deducted (net 0, kept as a restock reminder). Deducts once and logs a Fuel entry on date; logIntake:false deducts only. Where Fuel actions are off, it adds a Manifest snack instead. fuelLogged says which. Same operationKey and arguments replays the first result. Not medical advice.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"cargoId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"name": {
+					"description": "Used when cargoId is unknown; resolved or created.",
+					"type": "string",
+					"minLength": 1
+				},
+				"quantity": {
+					"type": "number",
+					"exclusiveMinimum": 0
+				},
+				"unit": {
+					"description": "Measurement unit. Prefer SI symbols (g, kg, ml, l). Defaults to unit (count) when creating a missing line.",
+					"type": "string"
+				},
+				"date": {
+					"description": "Calendar day for the Fuel entry (default today in the person's Fuel zone), or for the Manifest snack where Fuel actions are off.",
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"operationKey": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"logIntake": {
+					"default": true,
+					"description": "false deducts Cargo without a Fuel entry. Default true.",
+					"type": "boolean"
+				},
+				"notes": {
+					"anyOf": [
+						{
+							"type": "string",
+							"maxLength": 280
+						},
+						{
+							"type": "null"
+						}
+					]
+				}
+			},
+			"required": [
+				"quantity",
+				"operationKey"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "quote_food_log",
+		"title": "Quote Fuel entry",
+		"description": "Quote the credit cost of a Fuel entry before logging. Typed, recent and custom entries cost 0. Writes nothing.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {}
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "remove_cargo_item",
+		"title": "Remove Cargo item",
+		"description": "Permanently delete a Cargo line. Destructive: pass confirm:true. To keep a restock reminder, set quantity 0 with update_cargo_item instead.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"itemId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"confirm": {
+					"type": "boolean",
+					"description": "Set true to confirm permanent removal."
+				}
+			},
+			"required": [
+				"itemId",
+				"confirm"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "remove_meal_plan_entry",
+		"title": "Remove Manifest entry",
+		"description": "Remove one entry from the Manifest.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"entryId": {
+					"type": "string",
+					"format": "uuid"
+				}
+			},
+			"required": [
+				"entryId"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "remove_supply_item",
+		"title": "Remove Supply Item",
+		"description": "Remove a Supply Item from the list. If it was bought, use mark_supply_purchased_bulk then complete_supply_list.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"itemId": {
+					"type": "string",
+					"format": "uuid"
+				}
+			},
+			"required": [
+				"itemId"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "save_diary_food_to_kitchen",
+		"title": "Save Fuel entry to Cargo",
+		"description": "Copy one of the caller's Fuel entries into the kitchen as a Cargo item or a Galley Meal. The Fuel entry stays private. Pass confirm:true.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"confirm": {
+					"type": "boolean"
+				},
+				"target": {
+					"type": "string",
+					"enum": [
+						"cargo",
+						"meal"
+					]
+				},
+				"operationKey": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"intakeId": {
+					"type": "string",
+					"format": "uuid"
+				}
+			},
+			"required": [
+				"confirm",
+				"target",
+				"operationKey",
+				"intakeId"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "save_food",
+		"title": "Save food",
+		"description": "Save a food (name, nutrients, default amount and unit) for the caller only. The same name updates it; past Fuel entries do not change.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"name": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 120
+				},
+				"amount": {
+					"type": "number",
+					"exclusiveMinimum": 0
+				},
+				"unit": {
+					"type": "string",
+					"enum": [
+						"serving",
+						"g",
+						"oz"
+					]
+				},
+				"energyKcal": {
+					"type": "number",
+					"minimum": 0
+				},
+				"proteinG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"carbsG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"fatG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"fiberG": {
+					"anyOf": [
+						{
+							"type": "number",
+							"minimum": 0
+						},
+						{
+							"type": "null"
+						}
+					]
+				}
+			},
+			"required": [
+				"name",
+				"amount",
+				"unit",
+				"energyKcal",
+				"proteinG",
+				"carbsG",
+				"fatG"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "save_receipt_as_supply_list",
+		"title": "Save receipt as Supply List",
+		"description": "Save reviewed receipt lines as a saved Supply List. No extra credit.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"scanRequestId": {
+					"type": "string",
+					"minLength": 1
+				},
+				"name": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 100
+				},
+				"items": {
+					"minItems": 1,
+					"type": "array",
+					"items": {
+						"type": "object",
+						"properties": {
+							"name": {
+								"type": "string",
+								"minLength": 1
+							},
+							"quantity": {
+								"type": "number",
+								"exclusiveMinimum": 0
+							},
+							"unit": {
+								"type": "string",
+								"description": "Unit: g, kg, ml, l, unit, or an alias such as grams or cups (see ration://units)."
+							},
+							"domain": {
+								"type": "string",
+								"enum": [
+									"food",
+									"household",
+									"alcohol"
+								]
+							}
+						},
+						"required": [
+							"name",
+							"quantity",
+							"unit"
+						]
+					}
+				}
+			},
+			"required": [
+				"scanRequestId",
+				"name",
+				"items"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "search_foods",
+		"title": "Search foods",
+		"description": "USDA foods for a name, best first, so the person can pick one (for example after a low_confidence or no_nutrition warning). Each has fdcId, description, matchScore (0-1), per100g and complete. Pass the chosen fdcId to set_nutrition_match. Read only.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"query": {
+					"type": "string",
+					"minLength": 1,
+					"description": "Food name, e.g. 'whole milk'"
+				},
+				"limit": {
+					"description": "Maximum candidates (default 5, max 10)",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 10
+				}
+			},
+			"required": [
+				"query"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "search_ingredients",
+		"title": "Search Cargo",
+		"description": "Search Cargo by name: exact name first, then semantic matches (from 0.6). Each hit has matchScore, reason and cookMatch (true at 0.78 or above with agreeing names; 'rice' is never 'Rice vinegar').",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"query": {
+					"type": "string",
+					"minLength": 1,
+					"description": "The ingredient to search for"
+				},
+				"topK": {
+					"description": "Maximum number of results to return (default 5, max 20)",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 20
+				}
+			},
+			"required": [
+				"query"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "set_active_meals",
+		"title": "Select Meals",
+		"description": "Set the Galley's selected Meals to exactly mealIds (clears the rest), optionally syncing Supply.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"mealIds": {
+					"maxItems": 50,
+					"type": "array",
+					"items": {
+						"type": "string",
+						"format": "uuid"
+					}
+				},
+				"syncSupply": {
+					"default": false,
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"mealIds"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "set_diary_layout",
+		"title": "Set Daily Fuel layout",
+		"description": "Set how the caller's Daily Fuel day is shown: timeline (by time) or slots (breakfast, lunch, dinner, snack). Affects only the caller.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"layout": {
+					"type": "string",
+					"enum": [
+						"timeline",
+						"slots"
+					]
+				}
+			},
+			"required": [
+				"layout"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "set_health_export",
+		"title": "Turn on Health export",
+		"description": "Turn the caller's Apple Health export on or off. Pass confirm:true. The iPhone writes samples after its permission sheet; turning off deletes nothing.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"enabled": {
+					"type": "boolean"
+				},
+				"deviceStatus": {
+					"type": "string",
+					"enum": [
+						"off",
+						"needs_device_permission",
+						"denied",
+						"on"
+					]
+				},
+				"confirm": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"enabled",
+				"confirm"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "set_nutrition_goal",
+		"title": "Set nutrition goals",
+		"description": "Set the caller's daily nutrition goal (any of energy, macros, fibre; at least one) using operationKey. Store only numbers the person states. Do not suggest, calculate, or invent a target. Not medical advice.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"dailyEnergyKcal": {
+					"anyOf": [
+						{
+							"type": "number",
+							"exclusiveMinimum": 0,
+							"maximum": 20000
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"proteinG": {
+					"anyOf": [
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 2000
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"carbsG": {
+					"description": "Daily carbohydrate grams. carbG is an alias stored as carbsG.",
+					"anyOf": [
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 2000
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"carbG": {
+					"description": "Alias of carbsG. Persisted as carbsG.",
+					"anyOf": [
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 2000
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"fatG": {
+					"anyOf": [
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 2000
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"fiberG": {
+					"anyOf": [
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 500
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"effectiveFrom": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"operationKey": {
+					"type": "string",
+					"format": "uuid"
+				}
+			},
+			"required": [
+				"effectiveFrom",
+				"operationKey"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "set_nutrition_match",
+		"title": "Set Fuel entry nutrition match",
+		"description": "Attach the USDA food the person picked (fdcId from search_foods) to a Cargo item, and remember it for that name in this kitchen (see list_nutrition_matches). Meals using it are re-totalled; mealsQueued counts them. For label numbers use update_cargo_item.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"itemId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"fdcId": {
+					"type": "integer",
+					"exclusiveMinimum": 0,
+					"description": "USDA FoodData Central id from search_foods"
+				}
+			},
+			"required": [
+				"itemId",
+				"fdcId"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "sync_supply_from_selected_meals",
+		"title": "Sync Supply from selected Meals",
+		"description": "Rebuild the Live Supply List from this week's Manifest and the selected Galley Meals (Supply → Update list). summary.newLines, removedLines and changedLines count net lines.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"unitMode": {
+					"type": "string",
+					"enum": [
+						"metric",
+						"imperial"
+					]
+				}
+			}
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "transfer_supply_items",
+		"title": "Move Supply Items",
+		"description": "Copy or move Supply Items between Supply Lists.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"sourceListId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"targetListId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"itemIds": {
+					"minItems": 1,
+					"type": "array",
+					"items": {
+						"type": "string",
+						"format": "uuid"
+					}
+				},
+				"mode": {
+					"type": "string",
+					"enum": [
+						"copy",
+						"move"
+					]
+				}
+			},
+			"required": [
+				"sourceListId",
+				"targetListId",
+				"itemIds",
+				"mode"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "update_cargo_item",
+		"title": "Update Cargo item",
+		"description": "Set fields on a Cargo item (name, quantity, unit, expiry, domain, tags, nutrition). quantity may be 0 (kept as a restock reminder). expiresAt: ISO date; null clears; omit to keep. nutrition is per 100 g from the label; null clears; omitted fields stay. Changed nutrition re-totals Meals (mealsQueued). For 'ate 2' use adjust_cargo_item. Confirm any nutritionWarnings with the person.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"itemId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"name": {
+					"type": "string",
+					"minLength": 1
+				},
+				"quantity": {
+					"type": "number",
+					"minimum": 0
+				},
+				"unit": {
+					"description": "Unit: g, kg, ml, l, unit, or an alias such as grams or cups (see ration://units).",
+					"type": "string"
+				},
+				"domain": {
+					"type": "string",
+					"enum": [
+						"food",
+						"household",
+						"alcohol"
+					]
+				},
+				"tags": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"expiresAt": {
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"nutrition": {
+					"description": "Per 100 g (or 100 ml) from the label's per-100 g column, never per serving or package. Required: energyKcal, proteinG, fatG, carbsG; omit unknown optional fields. gramsPerUnit for counted items. Pass null to clear the item's nutrition. Omit to leave it unchanged (a rename re-matches USDA).",
+					"type": "object",
+					"properties": {
+						"energyKcal": {
+							"type": "number",
+							"description": "Required. kcal per 100 g."
+						},
+						"proteinG": {
+							"type": "number",
+							"description": "Required. g per 100 g."
+						},
+						"fatG": {
+							"type": "number",
+							"description": "Required. g per 100 g."
+						},
+						"carbsG": {
+							"type": "number",
+							"description": "Required. g per 100 g (carbG accepted)."
+						},
+						"fiberG": {
+							"type": "number"
+						},
+						"sugarG": {
+							"type": "number"
+						},
+						"satFatG": {
+							"type": "number"
+						},
+						"sodiumMg": {
+							"type": "number",
+							"description": "mg per 100 g."
+						},
+						"saltG": {
+							"type": "number"
+						},
+						"gramsPerUnit": {
+							"type": "number",
+							"description": "Grams in one counted unit (piece, can)."
+						}
+					}
+				}
+			},
+			"required": [
+				"itemId"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "update_diary_food",
+		"title": "Update Fuel entry",
+		"description": "Edit one of the caller's Fuel entries. Pass its fuelEntryId (or any intakeId it has had); the reply has the new intakeId, previousIntakeId, and the same fuelEntryId. Does not change Cargo or the Manifest. Needs approval. Same fields as log_diary_food. To move it to another day pass fuelDate and omit occurredAt; otherwise keep occurredAt on its day (a different day returns invalid_input fuel_date_immutable). Not medical advice.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"intakeId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"savedFoodId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"name": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 120
+				},
+				"manifestDate": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"occurredAt": {
+					"type": "string",
+					"format": "date-time"
+				},
+				"slotType": {
+					"anyOf": [
+						{
+							"type": "string",
+							"enum": [
+								"breakfast",
+								"lunch",
+								"dinner",
+								"snack"
+							]
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"amount": {
+					"type": "number",
+					"exclusiveMinimum": 0
+				},
+				"unit": {
+					"type": "string",
+					"minLength": 1,
+					"maxLength": 40
+				},
+				"energyKcal": {
+					"type": "number",
+					"minimum": 0
+				},
+				"proteinG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"carbsG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"fatG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"fiberG": {
+					"anyOf": [
+						{
+							"type": "number",
+							"minimum": 0
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"per100gEnergyKcal": {
+					"type": "number",
+					"minimum": 0
+				},
+				"per100gProteinG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"per100gCarbsG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"per100gFatG": {
+					"type": "number",
+					"minimum": 0
+				},
+				"per100gFiberG": {
+					"anyOf": [
+						{
+							"type": "number",
+							"minimum": 0
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"fdcId": {
+					"type": "integer",
+					"exclusiveMinimum": 0
+				},
+				"idempotencyKey": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"operationKey": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"notes": {
+					"anyOf": [
+						{
+							"type": "string",
+							"maxLength": 280
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"estimated": {
+					"type": "boolean"
+				},
+				"fuelDate": {
+					"description": "Fuel day (YYYY-MM-DD). Logs at local noon on that day and counts against that day's limit. On update_diary_food, a different day moves the entry.",
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"fuelTimeZone": {
+					"description": "The person's IANA time zone, for example Europe/Dublin. Needed only when Fuel has no zone yet.",
+					"type": "string",
+					"maxLength": 64
+				}
+			},
+			"required": [
+				"intakeId",
+				"idempotencyKey",
+				"operationKey"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "update_meal",
+		"title": "Update Meal",
+		"description": "Update a Galley Meal: pass the complete meal object with id (from get_meal). nutritionOverride sets per-serving values yourself; null returns to totals computed from Ingredients. The reply has nutrition.source: meal_override, computed, or null while computing.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"meal": {
+					"type": "object",
+					"properties": {
+						"domain": {
+							"default": "food",
+							"type": "string",
+							"enum": [
+								"food",
+								"household",
+								"alcohol"
+							]
+						},
+						"description": {
+							"type": "string"
+						},
+						"equipment": {
+							"default": [],
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"servings": {
+							"default": 1,
+							"type": "integer",
+							"minimum": 1
+						},
+						"prepTime": {
+							"type": "integer",
+							"minimum": 0
+						},
+						"cookTime": {
+							"type": "integer",
+							"minimum": 0
+						},
+						"customFields": {
+							"default": {},
+							"type": "object",
+							"additionalProperties": {
+								"type": "string"
+							}
+						},
+						"tags": {
+							"maxItems": 10,
+							"type": "array",
+							"items": {
+								"type": "string"
+							}
+						},
+						"name": {
+							"type": "string",
+							"minLength": 1
+						},
+						"directions": {
+							"description": "Cooking steps as one string, one step per line. A JSON array of step strings is also accepted.",
+							"type": "string"
+						},
+						"ingredients": {
+							"type": "array",
+							"items": {
+								"type": "object",
+								"properties": {
+									"ingredientName": {
+										"type": "string",
+										"minLength": 1
+									},
+									"quantity": {
+										"type": "number",
+										"minimum": 0
+									},
+									"unit": {
+										"type": "string",
+										"minLength": 1,
+										"description": "Unit: g, kg, ml, l, unit, or an alias such as grams or cups (see ration://units)."
+									},
+									"cargoId": {
+										"type": [
+											"string",
+											"null"
+										]
+									},
+									"isOptional": {
+										"default": false,
+										"type": "boolean"
+									},
+									"orderIndex": {
+										"default": 0,
+										"type": "number"
+									}
+								},
+								"required": [
+									"ingredientName",
+									"quantity",
+									"unit"
+								]
+							}
+						},
+						"id": {
+							"type": "string",
+							"format": "uuid"
+						},
+						"nutritionOverride": {
+							"description": "Same as the top-level nutritionOverride. Send it in one place only.",
+							"type": "object",
+							"properties": {
+								"energyKcal": {
+									"type": "number"
+								},
+								"proteinG": {
+									"type": "number"
+								},
+								"fatG": {
+									"type": "number"
+								},
+								"carbsG": {
+									"type": "number"
+								},
+								"fiberG": {
+									"type": "number"
+								},
+								"sugarG": {
+									"type": "number"
+								},
+								"satFatG": {
+									"type": "number"
+								},
+								"sodiumMg": {
+									"type": "number"
+								},
+								"saltG": {
+									"type": "number"
+								}
+							}
+						}
+					},
+					"required": [
+						"name",
+						"id"
+					]
+				},
+				"nutritionOverride": {
+					"description": "Optional per-serving nutrition you set yourself instead of totals computed from Ingredients. Required: energyKcal, proteinG, fatG, carbsG. Kept when Ingredients or Cargo change. null returns to computed totals; omit to keep.",
+					"type": "object",
+					"properties": {
+						"energyKcal": {
+							"type": "number"
+						},
+						"proteinG": {
+							"type": "number"
+						},
+						"fatG": {
+							"type": "number"
+						},
+						"carbsG": {
+							"type": "number"
+						},
+						"fiberG": {
+							"type": "number"
+						},
+						"sugarG": {
+							"type": "number"
+						},
+						"satFatG": {
+							"type": "number"
+						},
+						"sodiumMg": {
+							"type": "number"
+						},
+						"saltG": {
+							"type": "number"
+						}
+					}
+				}
+			},
+			"required": [
+				"meal"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "update_meal_plan_entry",
+		"title": "Update Manifest entry",
+		"description": "Change a Manifest entry's date, slot, servings or notes. Cooked entries cannot change.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"entryId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"date": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"slotType": {
+					"type": "string",
+					"enum": [
+						"breakfast",
+						"lunch",
+						"dinner",
+						"snack"
+					]
+				},
+				"servingsOverride": {
+					"type": "integer",
+					"exclusiveMinimum": 0
+				},
+				"clearServingsOverride": {
+					"type": "boolean"
+				},
+				"notes": {
+					"type": "string",
+					"maxLength": 500
+				},
+				"orderIndex": {
+					"type": "integer",
+					"minimum": 0
+				}
+			},
+			"required": [
+				"entryId"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "update_supply_item",
+		"title": "Update Supply Item",
+		"description": "Update a Supply Item on the Live list. quantity may be 0 (still to buy).",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"itemId": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"name": {
+					"type": "string",
+					"minLength": 1
+				},
+				"quantity": {
+					"type": "number",
+					"minimum": 0
+				},
+				"unit": {
+					"description": "Unit: g, kg, ml, l, unit, or an alias such as grams or cups (see ration://units).",
+					"type": "string"
+				}
+			},
+			"required": [
+				"itemId"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "update_user_preferences",
+		"title": "Update preferences",
+		"description": "Update the caller's settings (allergens, expirationAlertDays, theme, manifestSettings). Only given fields change.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"allergens": {
+					"type": "array",
+					"items": {
+						"type": "string",
+						"enum": [
+							"milk",
+							"eggs",
+							"fish",
+							"shellfish",
+							"tree-nuts",
+							"peanuts",
+							"wheat",
+							"soybeans",
+							"sesame",
+							"mustard",
+							"celery",
+							"lupin",
+							"molluscs",
+							"sulphites"
+						]
+					}
+				},
+				"expirationAlertDays": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 365
+				},
+				"theme": {
+					"type": "string",
+					"enum": [
+						"light",
+						"dark"
+					]
+				}
+			}
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "void_diary_food",
+		"title": "Remove Fuel entry",
+		"description": "Remove one of the caller's Fuel entries (fuelEntryId or intakeId). Does not restore Cargo. Destructive: pass confirm:true. Needs approval.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"confirm": {
+					"type": "boolean"
+				},
+				"operationKey": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"intakeId": {
+					"type": "string",
+					"format": "uuid"
+				}
+			},
+			"required": [
+				"confirm",
+				"operationKey",
+				"intakeId"
+			]
+		},
+		"annotations": {
+			"destructiveHint": true,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	}
+]

@@ -191,9 +191,9 @@ describe("get_context onboarding helpers", () => {
 			cookLogSplit: true,
 		});
 		expect(notes).toEqual([
-			expect.stringContaining("nutrition-engine"),
-			expect.stringContaining("nutrition-cook-log-split"),
-			expect.stringContaining("nutrition-goals"),
+			expect.stringContaining("Nutrition:"),
+			expect.stringContaining("Cook and Eat are separate"),
+			expect.stringContaining("Nutrition goals:"),
 		]);
 		expect(notes[1]).toContain("gramsPerServing");
 		expect(notes[1]).toContain("0.01");

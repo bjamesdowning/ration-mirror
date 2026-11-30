@@ -524,3 +524,75 @@ describe("complete_supply_list over MCP (Chef 1.12.1 F1 + F2)", () => {
 		});
 	});
 });
+
+describe("a replay is the first reply, exactly (carry-over item 2)", () => {
+	it("completeSupplyList: same fields, plus replayed:true", async () => {
+		const { env } = setup();
+		const key = "e0000000-0000-4000-8000-0000000000bb";
+		const first = await completeSupplyList(
+			env,
+			ORG,
+			LIST_ID,
+			{ userId: USER },
+			{ itemIds: [ZORB_ID], operationKey: key },
+		);
+		expect(first).toHaveProperty("cargoSelectionsCleared");
+		const replay = await completeSupplyList(
+			env,
+			ORG,
+			LIST_ID,
+			{ userId: USER },
+			{ itemIds: [ZORB_ID], operationKey: key },
+		);
+		expect(JSON.parse(JSON.stringify(replay))).toStrictEqual({
+			...JSON.parse(JSON.stringify(first)),
+			replayed: true,
+		});
+	});
+
+	it("complete_supply_list over MCP: the retry's data equals the first data plus replayed", async () => {
+		const { env } = setup();
+		const background: Promise<unknown>[] = [];
+		const ctx = {
+			...ctxBase,
+			waitUntil: (p: Promise<unknown>) => background.push(p),
+		};
+		const args = { confirm: true, itemIds: [ZORB_ID, RICE_ID] };
+		const first = await tool(env, "complete_supply_list").handler(ctx, args);
+		await Promise.all(background);
+		const retry = await tool(env, "complete_supply_list").handler(ctx, args);
+		if (!first.ok || !retry.ok) throw new Error("dock failed");
+		expect(JSON.parse(JSON.stringify(retry.data))).toStrictEqual({
+			...JSON.parse(JSON.stringify(first.data)),
+			replayed: true,
+		});
+		expect(retry.data).not.toHaveProperty("created");
+	});
+
+	it("the stored reply is a superset older code can still read", async () => {
+		const { env, sqlite } = setup();
+		const key = "e0000000-0000-4000-8000-0000000000cc";
+		await completeSupplyList(
+			env,
+			ORG,
+			LIST_ID,
+			{ userId: USER },
+			{ itemIds: [ZORB_ID], operationKey: key },
+		);
+		const row = sqlite
+			.prepare(
+				"SELECT result_json AS json FROM supply_operation WHERE organization_id = ? AND operation_id = ?",
+			)
+			.get(ORG, `dock:${key}`) as { json: string };
+		const stored = JSON.parse(row.json);
+		// 1.12.x read docked, summary and items from this row.
+		expect(stored).toMatchObject({
+			docked: 1,
+			summary: { updated: 0, created: 1 },
+			items: [expect.objectContaining({ name: "QA150 Zorbleflax" })],
+			cargoSelectionsCleared: expect.any(Number),
+			cargoSelectionsReduced: expect.any(Number),
+			operationKey: key,
+		});
+	});
+});

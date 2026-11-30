@@ -32,3 +32,23 @@ describe("tools/list golden schemas", () => {
 		);
 	});
 });
+
+describe("complete_supply_list operationKey (carry-over item 1)", () => {
+	// Chef saw operationKey accepted but not published. On main 7513afab it is
+	// already in the listed schema, so this guards it rather than fixing it.
+	it.each([false, true])("is a listed optional UUID (flags %s)", async (on) => {
+		const tools = (await listToolsForEnv(envWithFlags(on))) as Array<{
+			name: string;
+			inputSchema: {
+				properties?: Record<string, { type?: string; format?: string }>;
+				required?: string[];
+			};
+		}>;
+		const tool = tools.find((t) => t.name === "complete_supply_list");
+		expect(tool?.inputSchema.properties?.operationKey).toMatchObject({
+			type: "string",
+			format: "uuid",
+		});
+		expect(tool?.inputSchema.required ?? []).not.toContain("operationKey");
+	});
+});

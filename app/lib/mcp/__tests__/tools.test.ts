@@ -552,6 +552,34 @@ describe("MCP tools", () => {
 			expect(result.content[0]?.text).not.toContain("organizationId");
 		});
 
+		it("includes the serving block, as get_cargo_item does (carry-over item 4)", async () => {
+			vi.mocked(getCargoPage).mockResolvedValueOnce({
+				items: [
+					{
+						...milkRow,
+						id: "c-oats",
+						name: "rolled oats",
+						quantity: 500,
+						unit: "g",
+						nutrition: {
+							source: "usda",
+							per100g: { energyKcal: 380, proteinG: 13, fatG: 7, carbG: 68 },
+							perServing: null,
+						},
+					},
+				],
+				nextCursor: null,
+			} as never);
+			const server = makeServer();
+			const env = parseEnvelope(
+				await getToolHandler(server, "list_inventory")({}),
+			);
+			expect(env.data[0].nutrition).toMatchObject({
+				serving: { basis: "per_100g", grams: 100 },
+				perServing: { energyKcal: 380, proteinG: 13, fatG: 7 },
+			});
+		});
+
 		it("rejects a cursor whose date cannot be read", async () => {
 			const server = makeServer();
 			const cursor = btoa(

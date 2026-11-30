@@ -345,12 +345,11 @@ export type RankedIngredientHit<T> = RankedHitBase<T> & {
 
 /**
  * Order search_ingredients results (#33): an exact Cargo name first, then
- * `contained` rows that agree by name (no vector needed), then semantic hits
- * by score (highest first). cookMatch needs both the cook
- * threshold and name agreement (`stockNamesAgree`), so "rice" never reports
- * "Rice vinegar" as a cook match. That order picks the topK; the reply is
- * then sorted by matchScore, highest first. Each hit carries `matchType`
- * and its older alias `reason`.
+ * `contained` rows that agree by name (no vector needed), highest matchScore
+ * first, then semantic hits by score (highest first). cookMatch needs both
+ * the cook threshold and name agreement (`stockNamesAgree`), so "rice" never
+ * reports "Rice vinegar" as a cook match. The reply keeps that order (v1.13.1
+ * finding 2). Each hit carries `matchType` and its older alias `reason`.
  */
 export function rankIngredientSearchHits<
 	T extends { id: string; name: string },
@@ -377,11 +376,12 @@ export function rankIngredientSearchHits<
 	// ("milk" → "Whole milk") rank next without needing a vector, so a missing
 	// or stale embedding cannot hide them.
 	const scoreById = new Map(hits.map((hit) => [hit.row.id, hit.score]));
+	const containedHits: Array<RankedHitBase<T>> = [];
 	for (const row of byName(contained)) {
 		if (taken.has(row.id) || !stockNamesAgree(query, row.name)) continue;
 		const score = scoreById.get(row.id);
 		const semantic = score != null && Number.isFinite(score) ? score : 0;
-		out.push({
+		containedHits.push({
 			...row,
 			// Chef 1.12.1 F4: was the vector score or 0 (no vector), so a
 			// cookMatch row could read matchScore 0.
@@ -393,6 +393,12 @@ export function rankIngredientSearchHits<
 			reason: "contained_name",
 		});
 		taken.add(row.id);
+	}
+	// Within the class, highest matchScore first (ties keep name order).
+	for (const { hit } of sortByScoreDesc(
+		containedHits.map((hit) => ({ hit, score: hit.matchScore })),
+	)) {
+		out.push(hit);
 	}
 	const ranked = sortByScoreDesc(
 		hits
@@ -414,10 +420,10 @@ export function rankIngredientSearchHits<
 			reason,
 		});
 	}
-	// Carry-over item 6: pick the topK in the order above, so an exact or
-	// contained-name row is never pushed out by a vector hit, then return
-	// them highest matchScore first (ties keep that order).
-	return sortByScoreDesc(
-		out.slice(0, topK).map((hit) => ({ hit, score: hit.matchScore })),
-	).map(({ hit }) => ({ ...hit, matchType: hit.reason }));
+	// v1.13.1 finding 2: class first (exact_name, contained_name, then vector
+	// hits), score within a class. Vector scores are raw cosines from an
+	// unprompted embedding and run high for short names (Honey 0.950 for
+	// "egg"), so a name_disagrees hit could outscore a contained name; a
+	// score is only comparable within its class.
+	return out.slice(0, topK).map((hit) => ({ ...hit, matchType: hit.reason }));
 }

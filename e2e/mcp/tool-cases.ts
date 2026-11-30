@@ -70,10 +70,25 @@ const dayBefore = (today: string) => daysBefore(today, 1);
 
 type Warning = { code: string; message: string };
 
-/** Carry-over item 6: search_ingredients hits come highest matchScore first. */
-const expectScoreOrder = (matches: Row[]) => {
-	const scores = matches.map((row) => Number(row.matchScore));
-	expect(scores).toEqual([...scores].sort((a, b) => b - a));
+/**
+ * v1.13.1 finding 2: search_ingredients hits come in class order (exact,
+ * contained name, then vector hits), highest matchScore first in a class.
+ */
+const matchClass = (row: Row) =>
+	row.matchType === "exact_name"
+		? 0
+		: row.matchType === "contained_name"
+			? 1
+			: 2;
+const expectClassOrder = (matches: Row[]) => {
+	const classes = matches.map(matchClass);
+	expect(classes).toEqual([...classes].sort((a, b) => a - b));
+	for (const cls of [0, 1, 2]) {
+		const scores = matches
+			.filter((row) => matchClass(row) === cls)
+			.map((row) => Number(row.matchScore));
+		expect(scores).toEqual([...scores].sort((a, b) => b - a));
+	}
 };
 const warningCodes = (row: Row | undefined) =>
 	((row?.nutritionWarnings as Warning[] | undefined) ?? []).map(
@@ -967,24 +982,24 @@ export const TOOL_CASES: ToolCase[] = [
 		maxBytes: 4_000,
 		check: (data, ctx) => {
 			const matches = record(data).matches as Row[];
-			// Carry-over item 6: highest matchScore first, across reasons. The
-			// contained-name line (0.95) is still returned, and is the only
-			// cookMatch; the higher-scoring butter (0.96) disagrees by name.
-			expectScoreOrder(matches);
+			expectClassOrder(matches);
+			// v1.13.1 finding 2: class first. The contained-name line leads and
+			// is the only cookMatch, though the butter vector hit (0.96)
+			// outscores it: that score disagrees by name.
 			expect(matches.map((row) => row.id)).toEqual([
-				ctx.ids.cargoButterId,
 				ctx.ids.cargoPeanutButterId,
+				ctx.ids.cargoButterId,
 			]);
 			expect(matches[0]).toMatchObject({
+				cookMatch: true,
+				matchType: "contained_name",
+				reason: "contained_name",
+			});
+			expect(matches[1]).toMatchObject({
 				matchScore: 0.96,
 				cookMatch: false,
 				matchType: "name_disagrees",
 				reason: "name_disagrees",
-			});
-			expect(matches[1]).toMatchObject({
-				cookMatch: true,
-				matchType: "contained_name",
-				reason: "contained_name",
 			});
 		},
 	},
@@ -1497,7 +1512,7 @@ export const TOOL_CASES: ToolCase[] = [
 				reason: "contained_name",
 				cookMatch: true,
 			});
-			expectScoreOrder(matches);
+			expectClassOrder(matches);
 			// Chef 1.12.1 F4: a contained_name hit is never scored 0.
 			const score = Number(matches[0]?.matchScore);
 			expect(score).toBeGreaterThanOrEqual(0.78);

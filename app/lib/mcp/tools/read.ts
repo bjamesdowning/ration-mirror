@@ -362,7 +362,7 @@ export function createReadToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "search_ingredients",
-			description: `Search Cargo by name: exact name first, then semantic matches (from ${NAME_SEARCH_RECALL_THRESHOLD}). Each hit has matchScore, reason and cookMatch (true at ${STOCK_NAME_MATCH_THRESHOLD} or above with agreeing names; 'rice' is never 'Rice vinegar').`,
+			description: `Search Cargo by name. Hits come in class order: exact_name, contained_name (the name holds every query word), then semantic matches (from ${NAME_SEARCH_RECALL_THRESHOLD}); highest matchScore first within a class. Each hit has matchType, matchScore and cookMatch (true at ${STOCK_NAME_MATCH_THRESHOLD} or above with agreeing names; 'rice' is never 'Rice vinegar'). A semantic matchScore is a raw embedding score that runs high for short names: compare it only within its class.`,
 			inputSchema: z.object({
 				query: z.string().min(1).describe("The ingredient to search for"),
 				topK: z

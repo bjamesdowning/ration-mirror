@@ -2644,7 +2644,7 @@
 	{
 		"name": "search_ingredients",
 		"title": "Search Cargo",
-		"description": "Search Cargo by name: exact name first, then semantic matches (from 0.6). Each hit has matchScore, reason and cookMatch (true at 0.78 or above with agreeing names; 'rice' is never 'Rice vinegar').",
+		"description": "Search Cargo by name. Hits come in class order: exact_name, contained_name (the name holds every query word), then semantic matches (from 0.6); highest matchScore first within a class. Each hit has matchType, matchScore and cookMatch (true at 0.78 or above with agreeing names; 'rice' is never 'Rice vinegar'). A semantic matchScore is a raw embedding score that runs high for short names: compare it only within its class.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {

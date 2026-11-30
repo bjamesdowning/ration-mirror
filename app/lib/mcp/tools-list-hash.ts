@@ -9,4 +9,4 @@
  * when a tool, a schema, a description, an annotation or the version changes
  * and this constant does not. Update it in the same commit.
  */
-export const TOOLS_LIST_HASH = "4b9059de77b23010";
+export const TOOLS_LIST_HASH = "7b9e464e86ac9a31";

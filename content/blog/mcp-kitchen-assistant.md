@@ -45,7 +45,7 @@ You need a Ration account — that's it. No API key required for standard MCP cl
 
 1. In your MCP client, add server URL **`https://mcp.ration.mayutic.com/mcp`**
 2. Complete browser sign-in, pick your household, and approve permissions
-3. Manage or revoke access anytime in **Hub → Settings → Connected Agents**
+3. Manage or revoke access anytime in **Hub → Settings → Developer → MCP**
 
 ### Claude Desktop
 

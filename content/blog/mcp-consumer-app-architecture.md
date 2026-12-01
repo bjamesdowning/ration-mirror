@@ -63,7 +63,7 @@ Important boundary: MCP is for structured operations. Credit-consuming AI featur
 
 ## Auth model and least privilege
 
-Ration uses **OAuth 2.1 delegated access** as the primary MCP auth path. Users paste the MCP URL, complete browser sign-in, select a household, and approve granular scopes. Grants are revocable instantly in Hub → Settings → Connected Agents.
+Ration uses **OAuth 2.1 delegated access** as the primary MCP auth path. Users paste the MCP URL, complete browser sign-in, select a household, and approve granular scopes. Grants are revocable instantly in Hub → Settings → Developer → MCP.
 
 The MCP host acts as an OAuth **resource server** (`/.well-known/oauth-protected-resource`); the app domain hosts the **authorization server** (`/.well-known/oauth-authorization-server`, issuer `https://<app-domain>/api/auth`).
 

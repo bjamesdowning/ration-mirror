@@ -71,6 +71,30 @@ export const MCP_OAUTH_TROUBLESHOOTING = [
 		symptom: "Wrong pantry data",
 		fix: "Revoke and reconnect, choosing the correct household at the selection step.",
 	},
+	{
+		symptom: 'Consent screen says "Unverified app"',
+		fix: 'Expected for AI clients that register themselves (Cursor, Claude Desktop, Gemini CLI, Warp, CLIs). Approve only if you started the connection from that client and the "sent to" host matches it. Clients that publish a client metadata document (for example VS Code and Claude Code) show "Published by <host>" instead.',
+	},
+	{
+		symptom: 'Consent screen says "Published by <host>"',
+		fix: "The client identified itself with a metadata document on that website, for example vscode.dev or claude.ai. Approve only if the host is the real website of the app you are connecting. If the screen also warns that the app sends you to a different website, approve only if you trust that site.",
+	},
+	{
+		symptom: 'Browser shows "Connection stopped"',
+		fix: "The client asked to return to an address it never registered. Remove the MCP server in the client and add the URL again. If it keeps happening, email support@mayutic.com with the host shown.",
+	},
+	{
+		symptom: "Client registration fails with invalid_redirect_uri",
+		fix: "The error_description says which rule failed. New registrations refuse javascript:, data:, file: and other script or browser-internal schemes, plain http outside localhost/127.0.0.1/[::1], and fragments. Any app scheme (cursor:, warp:, goose: ...) is accepted when it has a path, for example goose://oauth/callback. Existing connections are not affected.",
+	},
+	{
+		symptom: "Sign-in fails with invalid_client and a client metadata document message",
+		fix: "The client identifies itself with an https URL (a client metadata document) that Ration could not fetch or accept. The error_description says why: no response within 3 seconds, not served as application/json, larger than 5 KB, a redirect, a client_id that does not match its URL, or a redirect URI that is not allowed. Failures are remembered for 60 seconds, so wait a minute and try again; if it persists, update the client or contact its publisher.",
+	},
+	{
+		symptom: "Sign-in fails with temporarily_unavailable (too many client metadata lookups)",
+		fix: "Too many metadata document lookups for one website or from one network in a minute. Wait a minute and connect again.",
+	},
 ] as const;
 
 /** Short positioning line for marketing surfaces. */
@@ -84,6 +108,7 @@ export const MCP_SUPPORTED_CLIENTS = [
 	"ChatGPT desktop",
 	"Goose",
 	"Zed",
+	"Warp",
 	"Any MCP client with OAuth 2.1 discovery",
 ] as const;
 

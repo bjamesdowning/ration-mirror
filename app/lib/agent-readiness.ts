@@ -645,7 +645,7 @@ Use this skill when an AI agent needs to work with a user's Ration kitchen data 
 
 - App: https://ration.mayutic.com
 - MCP endpoint: ${MCP_ENDPOINT_URL}
-- Auth (recommended): OAuth 2.1 — paste the MCP URL into a compatible client, complete browser sign-in, select household, and approve scopes. Revoke grants in Hub → Settings → Connected Agents.
+- Auth (recommended): OAuth 2.1 — paste the MCP URL into a compatible client, complete browser sign-in, select household, and approve scopes. Revoke grants in Hub → Settings → Developer → MCP.
 - Auth (advanced): Organization API key with \`mcp:*\` scopes for manual header auth or REST v1.
 
 ## Connect Steps
@@ -741,7 +741,7 @@ The v1 API uses organization-scoped API keys. Send keys with \`X-Api-Key\` or \`
 
 Endpoint: \`${MCP_ENDPOINT_URL}\`
 
-**Recommended:** OAuth 2.1 delegated access. Paste the URL into an MCP client — the user completes browser sign-in, selects a household, and approves granular \`mcp:*\` scopes. Revoke grants in Hub → Settings → Connected Agents.
+**Recommended:** OAuth 2.1 delegated access. Paste the URL into an MCP client — the user completes browser sign-in, selects a household, and approves granular \`mcp:*\` scopes. Revoke grants in Hub → Settings → Developer → MCP.
 
 **Advanced:** Organization API keys with \`mcp:*\` scopes for manual Bearer header auth (CI, legacy clients).
 

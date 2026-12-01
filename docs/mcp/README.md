@@ -66,7 +66,7 @@ MCP tool calls are **deterministic and do not consume Ration credits**. The one 
 
 - **Closed-loop kitchen ops** — inventory, recipes, plan, and shop list in one system (not four apps).
 - **35+ MCP tools** — granular OAuth scopes (`mcp:read`, `mcp:inventory:write`, `mcp:galley:write`, `mcp:manifest:write`, `mcp:supply:write`, `mcp:preferences:write`, `mcp:nutrition:read`, `mcp:nutrition:write`), including optional nutrition summary/goals and Quick Eat when flags are on.
-- **OAuth-first** — paste one URL; browser sign-in; revoke anytime in Hub → Settings → Connected Agents.
+- **OAuth-first** — paste one URL; browser sign-in; revoke anytime in Hub → Settings → Developer → MCP.
 - **Agent self-registration** — autonomous agents can provision a kitchen via [`auth.md`](https://ration.mayutic.com/auth.md) before a human signs up.
 - **Household-scoped** — one organization per grant; pick the correct household at consent.
 - **Edge-hosted** — Cloudflare Workers, D1, Vectorize semantic search.

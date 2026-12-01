@@ -61,14 +61,25 @@ type Sqlite = ReturnType<typeof createMigratedSqliteD1>["sqlite"];
 let sqlite: Sqlite;
 let env: Cloudflare.Env;
 
-function addClient(clientId: string, owner: { userId?: string } = {}) {
+function addClient(
+	clientId: string,
+	owner: { userId?: string; discoveryId?: string; name?: string } = {},
+) {
 	sqlite
 		.prepare(
-			`INSERT INTO oauthClient (id, client_id, redirect_uris, user_id, created_at, updated_at)
-			 VALUES (?, ?, '[]', ?, 1, 1)`,
+			`INSERT INTO oauthClient (id, client_id, redirect_uris, user_id, client_discovery_id, name, created_at, updated_at)
+			 VALUES (?, ?, '[]', ?, ?, ?, 1, 1)`,
 		)
-		.run(`row-${clientId}`, clientId, owner.userId ?? null);
+		.run(
+			`row-${clientId}`,
+			clientId,
+			owner.userId ?? null,
+			owner.discoveryId ?? null,
+			owner.name ?? null,
+		);
 }
+
+const CIMD_ID = "https://vscode.dev/oauth/client-metadata.json";
 
 beforeEach(() => {
 	const created = createMigratedSqliteD1();
@@ -77,6 +88,9 @@ beforeEach(() => {
 	addClient("dcr-client");
 	addClient("other-client");
 	addClient("first-party", { userId: "owner-1" });
+	addClient(CIMD_ID, { discoveryId: "cimd", name: "Visual Studio Code" });
+	// An https-looking id without CIMD provenance is never shown as published.
+	addClient("https://not-cimd.example/meta", { name: "Spoofed Name" });
 });
 
 afterEach(() => {
@@ -163,6 +177,74 @@ describe("consent loader", () => {
 	});
 });
 
+describe("consent loader for CIMD clients (#23)", () => {
+	async function loadFor(clientId: string, redirectUri: string) {
+		const signed = await signQuery({
+			...BASE_PARAMS,
+			client_id: clientId,
+			redirect_uri: redirectUri,
+		});
+		return load(new URLSearchParams({ oauth_query: signed }).toString());
+	}
+
+	it("shows Published by <host> instead of Unverified, with the name beside it", async () => {
+		const data = await loadFor(CIMD_ID, "http://127.0.0.1:33418/");
+		expect(data).toMatchObject({
+			ok: true,
+			unverified: false,
+			publisherHost: "vscode.dev",
+			clientName: "Visual Studio Code",
+			redirectHostMismatch: false,
+		});
+	});
+
+	it("does not warn for an https redirect on the publisher's host", async () => {
+		const data = await loadFor(CIMD_ID, "https://vscode.dev/redirect");
+		expect(data.ok && data.redirectHostMismatch).toBe(false);
+	});
+
+	it("warns when the https redirect host differs from the publisher", async () => {
+		const data = await loadFor(CIMD_ID, "https://evil.example/cb");
+		expect(data).toMatchObject({
+			ok: true,
+			publisherHost: "vscode.dev",
+			redirectHostMismatch: true,
+			redirectDestination: "evil.example",
+		});
+	});
+
+	it("warns for a look-alike host that only starts with the publisher host", async () => {
+		const data = await loadFor(CIMD_ID, "https://vscode.dev.evil.example/cb");
+		expect(data.ok && data.redirectHostMismatch).toBe(true);
+	});
+
+	it("never trusts an https client_id without CIMD provenance", async () => {
+		const data = await loadFor(
+			"https://not-cimd.example/meta",
+			"http://127.0.0.1/cb",
+		);
+		expect(data).toMatchObject({
+			ok: true,
+			unverified: true,
+			publisherHost: null,
+			clientName: null,
+		});
+	});
+
+	it("keeps DCR clients unverified with no publisher", async () => {
+		const data = await loadFor(
+			"dcr-client",
+			"cursor://anysphere.cursor-mcp/cb",
+		);
+		expect(data).toMatchObject({
+			ok: true,
+			unverified: true,
+			publisherHost: null,
+			redirectHostMismatch: false,
+		});
+	});
+});
+
 describe("consent display helpers", () => {
 	it.each([
 		["https://claude.ai/api/mcp/auth_callback", "claude.ai"],
@@ -195,6 +277,9 @@ describe("consent display helpers", () => {
 		expect(isUnverifiedOAuthClient({ ...none, skipConsent: true })).toBe(false);
 		expect(isUnverifiedOAuthClient({ ...none, userId: "u" })).toBe(false);
 		expect(isUnverifiedOAuthClient({ ...none, referenceId: "o" })).toBe(false);
+		expect(
+			isUnverifiedOAuthClient({ ...none, clientDiscoveryId: "cimd" }),
+		).toBe(false);
 	});
 });
 
@@ -210,6 +295,42 @@ describe("OAuthConsentSummary", () => {
 		expect(html).toContain("Unverified app");
 		expect(html).toContain("After you approve, you&#x27;ll be sent to");
 		expect(html).toContain("cursor://anysphere.cursor-mcp");
+	});
+
+	it("shows Published by <host> for a CIMD client, never the name alone", () => {
+		const html = renderToStaticMarkup(
+			<OAuthConsentSummary
+				clientId={CIMD_ID}
+				redirectDestination="127.0.0.1:33418"
+				unverified={false}
+				publisherHost="vscode.dev"
+				clientName="Visual Studio Code"
+			/>,
+		);
+		expect(html).toContain("Published by");
+		expect(html).toContain("vscode.dev");
+		expect(html).toContain("Visual Studio Code (vscode.dev)");
+		expect(html).not.toContain("Unverified app");
+		expect(html).not.toContain("different website");
+	});
+
+	it("shows only the name with its host, and the warning on a host mismatch", () => {
+		const html = renderToStaticMarkup(
+			<OAuthConsentSummary
+				clientId={CIMD_ID}
+				redirectDestination="evil.example"
+				unverified={false}
+				publisherHost="vscode.dev"
+				clientName={"<script>alert(1)</script>"}
+				redirectHostMismatch
+			/>,
+		);
+		expect(html).toContain("different website than the one that");
+		expect(html).toContain('role="alert"');
+		expect(html).not.toContain("<script>");
+		expect(html).toContain(
+			"&lt;script&gt;alert(1)&lt;/script&gt; (vscode.dev)",
+		);
 	});
 
 	it("omits the label for first-party clients and escapes values", () => {

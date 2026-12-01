@@ -87,7 +87,7 @@ export const loader = async ({ request, context }: Route.LoaderArgs) => {
 };
 
 /** Merged with Stripe, Cloudflare Insights, and Ration Copilot. */
-const CONTENT_SECURITY_POLICY = [
+export const CONTENT_SECURITY_POLICY = [
 	"default-src 'self'",
 	"base-uri 'self'",
 	"form-action 'self'",

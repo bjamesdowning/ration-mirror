@@ -7,7 +7,7 @@
 ## Host and authentication
 
 - **Endpoint:** `https://mcp.ration.mayutic.com/mcp` (production).
-- **Recommended auth:** **OAuth 2.1** delegated access — paste the MCP URL into your client, complete browser sign-in, **always select your household**, then approve scoped permissions. Better Auth holds flow state in the signed authorization query (~10 minute TTL). Manage or revoke grants in **Hub → Settings → Connected Agents**. Setup details: [Connecting to MCP](./31-mcp-connection-setup.md) and [/docs/api](/docs/api).
+- **Recommended auth:** **OAuth 2.1** delegated access — paste the MCP URL into your client, complete browser sign-in, **always select your household**, then approve scoped permissions. Better Auth holds flow state in the signed authorization query (~10 minute TTL). Manage or revoke grants in **Hub → Settings → Developer → MCP**. Setup details: [Connecting to MCP](./31-mcp-connection-setup.md) and [/docs/api](/docs/api).
 - **Advanced auth:** Organization **API keys** with **`mcp:*`** scopes (manual Bearer header for CI, legacy clients, or `mcp-remote` bridges).
 - **Data scope:** OAuth grants and API keys operate on **one organization** — the household you select at consent (OAuth) or the org bound to the key (API key).
 
@@ -15,7 +15,7 @@
 
 1. In your MCP client, add server URL `https://mcp.ration.mayutic.com/mcp`.
 2. Complete browser sign-in, pick your household, and approve permissions.
-3. Manage or revoke access anytime in **Hub → Settings → Connected Agents**.
+3. Manage or revoke access anytime in **Hub → Settings → Developer → MCP**.
 
 Supported clients include Cursor, Claude Desktop, ChatGPT desktop, Zed, and any MCP client with OAuth 2.1 discovery.
 
@@ -56,7 +56,7 @@ MCP remains available for external agents and API-key/OAuth clients. The copilot
 
 ## Security expectation
 
-OAuth grants can be revoked instantly in Connected Agents. API keys should be treated like passwords — revoke keys you no longer use. Destructive tools (`remove_cargo_item`, `delete_meal`, `clear_active_meals`, `import_inventory_csv`, `commit_manifest_plan`, `complete_supply_list`) require an explicit `confirm: true` argument as a guardrail against agent slips. See *MCP tools reference* for the full list.
+OAuth grants can be revoked instantly in **Hub → Settings → Developer → MCP**. API keys should be treated like passwords — revoke keys you no longer use. Destructive tools (`remove_cargo_item`, `delete_meal`, `clear_active_meals`, `import_inventory_csv`, `commit_manifest_plan`, `complete_supply_list`) require an explicit `confirm: true` argument as a guardrail against agent slips. See *MCP tools reference* for the full list.
 
 ## Next steps
 

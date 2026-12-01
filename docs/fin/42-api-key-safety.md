@@ -2,7 +2,7 @@
 
 ## When to use API keys vs OAuth
 
-- **MCP (recommended):** Use **OAuth** — paste `https://mcp.ration.mayutic.com/mcp` into your MCP client and authorize in the browser. Revoke grants in **Hub → Settings → Connected Agents**.
+- **MCP (recommended):** Use **OAuth** — paste `https://mcp.ration.mayutic.com/mcp` into your MCP client and authorize in the browser. Revoke grants in **Hub → Settings → Developer → MCP**.
 - **REST v1:** Organization API keys with **`inventory`**, **`galley`**, or **`supply`** scopes.
 - **Advanced MCP:** API keys with **`mcp:*`** scopes when OAuth is unavailable (CI, custom headers, `mcp-remote` bridges).
 
@@ -41,7 +41,7 @@ If a key leaks (committed to git, pasted in chat, screenshot):
 2. Update integrations to use the new key.
 3. **Delete** the old key in Settings.
 
-For OAuth grants, revoke in **Connected Agents** and reconnect.
+For OAuth grants, revoke in **Hub → Settings → Developer → MCP** and reconnect.
 
 ## Never share in tickets
 

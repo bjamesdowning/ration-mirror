@@ -47,6 +47,11 @@ import {
 	shouldOAuthPostLoginRedirect,
 } from "./oauth.server";
 import {
+	clientIdType,
+	createCimdClientDiscovery,
+	isCimdClientId,
+} from "./oauth-cimd.server";
+import {
 	isAuthorizeRedirectAllowed,
 	matchesRegisteredRedirectUri,
 } from "./oauth-loopback-redirect";
@@ -219,6 +224,18 @@ export function createAuth(env: Cloudflare.Env): Auth {
 					return;
 				}
 				if (ctx.path !== "/oauth2/authorize") return;
+				const authorizeClientId = (
+					ctx.query as Record<string, unknown> | undefined
+				)?.client_id;
+				log.info("[OAuth] Authorize request", {
+					event: "oauth_authorize_client",
+					client_id_type: clientIdType(authorizeClientId),
+				});
+				// CIMD clients (#23) are always public and their redirect URIs come
+				// from the freshly resolved document; Better Auth's validateRedirectUri
+				// below applies the same public-client rule after resolving it. A
+				// stale stored row must not decide here.
+				if (isCimdClientId(authorizeClientId)) return;
 				const allowed = await isAuthorizeRedirectAllowed(
 					ctx.query as Record<string, unknown> | undefined,
 					async (clientId) => {
@@ -272,6 +289,14 @@ export function createAuth(env: Cloudflare.Env): Auth {
 				// and loopback callbacks. "infer" treats those as native; https-only
 				// clients stay web. The #36 denylist runs first in hooks.before.
 				clientRegistrationDefaultApplicationType: "infer",
+				// Client ID Metadata Documents (#23): an https URL client_id is
+				// fetched, validated and stored as a public client. DCR above is
+				// unchanged; rows without client_discovery_id never reach this.
+				extensions: [
+					{
+						clientDiscovery: createCimdClientDiscovery({ kv: env.RATION_KV }),
+					},
+				],
 				scopes: [...OAUTH_PROVIDER_SCOPES],
 				clientRegistrationDefaultScopes: [...OAUTH_REGISTRATION_DEFAULT_SCOPES],
 				clientRegistrationAllowedScopes: [...OAUTH_REGISTRATION_SCOPES],

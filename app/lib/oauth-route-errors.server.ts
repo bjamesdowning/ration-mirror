@@ -10,6 +10,11 @@ export function oauthErrorResponse(
 		clientId?: string;
 		correlationId?: string;
 		headers?: Headers;
+		/**
+		 * 400 by default; 403 for a refused cross-origin POST; 415 for a
+		 * consent submit that is not application/json.
+		 */
+		status?: 400 | 403 | 415;
 	},
 ): ReturnType<typeof data> {
 	if (options?.step) {
@@ -27,7 +32,7 @@ export function oauthErrorResponse(
 			errorCode,
 		},
 		{
-			status: 400,
+			status: options?.status ?? 400,
 			...(options?.headers ? { headers: options.headers } : {}),
 		},
 	);

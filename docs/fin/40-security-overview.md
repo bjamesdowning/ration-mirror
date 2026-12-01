@@ -20,7 +20,7 @@ Programmatic keys are stored as **hashes**; you see the plaintext **once** at cr
 
 ## AI app connections (MCP)
 
-AI apps connect through OAuth with PKCE, and every connection needs your sign-in, a household choice and your approval. The approval screen shows only details Ration signed itself, labels an app that registered itself as **Unverified app**, and shows where approving will send you. New apps can't register script, data or local-file addresses, or plain `http` outside your own computer. Apps that never got approval are cleared out over time.
+AI apps connect through OAuth with PKCE, and every connection needs your sign-in, a household choice and your approval. The approval screen shows only details Ration signed itself, labels an app that registered itself as **Unverified app**, and shows where approving will send you. New apps can't register script, data or local-file addresses, or plain `http` outside your own computer. Apps that never got approval are cleared out over time. Some apps, such as VS Code and Claude Code, identify themselves with a small public document on their own website instead of registering; the approval screen then shows **Published by** that website, and warns you if the app would send you to a different site. Ration fetches those documents carefully: only from public https websites, never following redirects, with a short timeout and a small size limit.
 
 ## Rate limiting
 

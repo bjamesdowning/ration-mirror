@@ -50,10 +50,7 @@ import {
 	isAuthorizeRedirectAllowed,
 	matchesRegisteredRedirectUri,
 } from "./oauth-loopback-redirect";
-import {
-	findRejectedRegistrationRedirectUri,
-	REGISTRATION_REDIRECT_URI_ERROR_DESCRIPTION,
-} from "./oauth-registration-redirect";
+import { findRejectedRegistrationRedirectUri } from "./oauth-registration-redirect";
 import { isUserPurgePending } from "./purge-pending.server";
 import {
 	buildStarterMealStatements,
@@ -216,7 +213,7 @@ export function createAuth(env: Cloudflare.Env): Auth {
 						});
 						throw new APIError("BAD_REQUEST", {
 							error: "invalid_redirect_uri",
-							error_description: REGISTRATION_REDIRECT_URI_ERROR_DESCRIPTION,
+							error_description: rejected.errorDescription,
 						});
 					}
 					return;

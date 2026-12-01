@@ -47,10 +47,6 @@ export const REGISTRATION_DENIED_REDIRECT_SCHEMES: ReadonlySet<string> =
 		"mailto:",
 	]);
 
-/** RFC 7591 §3.2.2 error description; never echoes the submitted URI. */
-export const REGISTRATION_REDIRECT_URI_ERROR_DESCRIPTION =
-	"redirect_uris must not use a script, data, file or browser-internal scheme, plain http outside loopback, or a fragment";
-
 /** Which rule refused a redirect URI. Logged; never shown to the client. */
 export type RegistrationRedirectRejectRule =
 	| "not_a_string"
@@ -68,13 +64,51 @@ export type RegistrationRedirectVerdict =
 			rule: RegistrationRedirectRejectRule;
 			/** Parsed host only (never the full URI); null when there is none. */
 			redirectHost: string | null;
+			/** RFC 7591 §3.2.2 `error_description`: names the rule, never echoes the URI. */
+			errorDescription: string;
 	  };
+
+/**
+ * Plain-words reason per rule. `scheme_denied` names the parsed scheme, which
+ * can only be one of `REGISTRATION_DENIED_REDIRECT_SCHEMES`.
+ */
+export const REGISTRATION_REDIRECT_ERROR_DESCRIPTIONS = {
+	not_absolute:
+		"redirect URIs must be absolute and must not contain a fragment or user info",
+	https_without_host: "https redirect URIs must include a host",
+	http_not_loopback:
+		"http redirect URIs are only allowed for localhost, 127.0.0.1 or [::1]; use https",
+	schemeDenied: (scheme: string) => `${scheme} redirect URIs are not allowed`,
+} as const;
+
+function describeRejection(
+	rule: RegistrationRedirectRejectRule,
+	url?: URL,
+): string {
+	switch (rule) {
+		case "https_without_host":
+			return REGISTRATION_REDIRECT_ERROR_DESCRIPTIONS.https_without_host;
+		case "http_not_loopback":
+			return REGISTRATION_REDIRECT_ERROR_DESCRIPTIONS.http_not_loopback;
+		case "scheme_denied":
+			return REGISTRATION_REDIRECT_ERROR_DESCRIPTIONS.schemeDenied(
+				url?.protocol ?? "this scheme",
+			);
+		default:
+			return REGISTRATION_REDIRECT_ERROR_DESCRIPTIONS.not_absolute;
+	}
+}
 
 function reject(
 	rule: RegistrationRedirectRejectRule,
 	url?: URL,
 ): RegistrationRedirectVerdict {
-	return { allowed: false, rule, redirectHost: url?.host || null };
+	return {
+		allowed: false,
+		rule,
+		redirectHost: url?.host || null,
+		errorDescription: describeRejection(rule, url),
+	};
 }
 
 export function checkRegistrationRedirectUri(

@@ -239,15 +239,18 @@ describe("existing consented client after #36", () => {
 		);
 
 		expect(response.status).toBe(302);
-		expect(response.headers.get("location")).toContain(
-			"/oauth/error?reason=invalid_redirect",
+		expect(response.headers.get("location")).toBe(
+			"/oauth/error?reason=invalid_redirect&host=not-registered.example",
 		);
 	});
 });
 
 describe("new dynamic registration after #36", () => {
 	// Typical desktop clients (Cursor, MCP SDK 1.x) omit application_type;
-	// MCP SDK 2.x sends "native" for app schemes and loopback.
+	// MCP SDK 2.x sends "native" for app schemes and loopback. Every case
+	// below without application_type except https fails without
+	// clientRegistrationDefaultApplicationType: "infer" (Better Auth 1.7.10
+	// defaults to "web"): the Cursor/Warp registration regression fixed here.
 	it.each([
 		["https", "https://claude.ai/api/mcp/auth_callback", undefined],
 		["loopback http", "http://127.0.0.1:33418/callback", undefined],
@@ -285,33 +288,44 @@ describe("new dynamic registration after #36", () => {
 		);
 	});
 
+	const NOT_ABSOLUTE =
+		"redirect URIs must be absolute and must not contain a fragment or user info";
+	const HTTP_LOOPBACK_ONLY =
+		"http redirect URIs are only allowed for localhost, 127.0.0.1 or [::1]; use https";
 	it.each([
-		"javascript:alert(1)",
-		"data:text/html,hi",
-		"file:///etc/passwd",
-		"http://evil.example/cb",
-		"https://claude.ai/cb#x",
-		"vbscript:msgbox(1)",
-		"blob:https://claude.ai/x",
-	])("rejects %s with invalid_redirect_uri", async (uri) => {
-		const before = sqlite
-			.prepare("SELECT count(*) AS n FROM oauthClient")
-			.get() as { n: number };
-		const response = await register(createAuth(env), [uri]);
+		["javascript:alert(1)", "javascript: redirect URIs are not allowed"],
+		["data:text/html,hi", "data: redirect URIs are not allowed"],
+		["file:///etc/passwd", "file: redirect URIs are not allowed"],
+		["vbscript:msgbox(1)", "vbscript: redirect URIs are not allowed"],
+		["blob:https://claude.ai/x", "blob: redirect URIs are not allowed"],
+		["http://evil.example/cb", HTTP_LOOPBACK_ONLY],
+		["http://localhost.evil.com/cb", HTTP_LOOPBACK_ONLY],
+		["https://claude.ai/cb#x", NOT_ABSOLUTE],
+		["https://user:pw@claude.ai/cb", NOT_ABSOLUTE],
+		["not-a-url", NOT_ABSOLUTE],
+	])(
+		"rejects %s with a plain-words invalid_redirect_uri",
+		async (uri, description) => {
+			const before = sqlite
+				.prepare("SELECT count(*) AS n FROM oauthClient")
+				.get() as { n: number };
+			const response = await register(createAuth(env), [uri]);
 
-		expect(response.status).toBe(400);
-		const body = (await response.json()) as {
-			error: string;
-			error_description: string;
-		};
-		expect(body.error).toBe("invalid_redirect_uri");
-		expect(body.error_description).not.toContain(uri);
-		expect(body.error_description).not.toContain("support@");
-		const after = sqlite
-			.prepare("SELECT count(*) AS n FROM oauthClient")
-			.get() as { n: number };
-		expect(after.n).toBe(before.n);
-	});
+			expect(response.status).toBe(400);
+			const body = (await response.json()) as {
+				error: string;
+				error_description: string;
+			};
+			expect(body.error).toBe("invalid_redirect_uri");
+			expect(body.error_description).toBe(description);
+			expect(body.error_description).not.toContain(uri);
+			expect(body.error_description).not.toContain("support@");
+			const after = sqlite
+				.prepare("SELECT count(*) AS n FROM oauthClient")
+				.get() as { n: number };
+			expect(after.n).toBe(before.n);
+		},
+	);
 
 	it("logs the rule and host only for a rejected registration", async () => {
 		await register(createAuth(env), [

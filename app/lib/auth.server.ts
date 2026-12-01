@@ -270,6 +270,11 @@ export function createAuth(env: Cloudflare.Env): Auth {
 					}),
 				allowDynamicClientRegistration: true,
 				allowUnauthenticatedClientRegistration: true,
+				// Desktop MCP clients (Cursor, MCP SDK 1.x, older Claude Code) omit
+				// application_type; the "web" default would refuse their app-scheme
+				// and loopback callbacks. "infer" treats those as native; https-only
+				// clients stay web. The #36 denylist runs first in hooks.before.
+				clientRegistrationDefaultApplicationType: "infer",
 				scopes: [...OAUTH_PROVIDER_SCOPES],
 				clientRegistrationDefaultScopes: [...OAUTH_REGISTRATION_DEFAULT_SCOPES],
 				clientRegistrationAllowedScopes: [...OAUTH_REGISTRATION_SCOPES],

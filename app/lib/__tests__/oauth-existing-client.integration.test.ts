@@ -246,18 +246,43 @@ describe("existing consented client after #36", () => {
 });
 
 describe("new dynamic registration after #36", () => {
-	// Native and loopback clients declare application_type "native", as
-	// Better Auth requires https for web clients.
+	// Typical desktop clients (Cursor, MCP SDK 1.x) omit application_type;
+	// MCP SDK 2.x sends "native" for app schemes and loopback.
 	it.each([
 		["https", "https://claude.ai/api/mcp/auth_callback", undefined],
-		["loopback http", "http://127.0.0.1:33418/callback", "native"],
-		["cursor", "cursor://anysphere.cursor-mcp/oauth/callback", "native"],
-		["warp", "warp://mcp/oauth2callback", "native"],
+		["loopback http", "http://127.0.0.1:33418/callback", undefined],
+		["loopback http (native)", "http://127.0.0.1:33418/callback", "native"],
+		["cursor", "cursor://anysphere.cursor-mcp/oauth/callback", undefined],
+		["warp", "warp://mcp/oauth2callback", undefined],
+		["goose", "goose://oauth/callback", undefined],
+		["goose (native)", "goose://oauth/callback", "native"],
+		["made-up scheme", "my-made-up-app://callback/path", undefined],
+		["reverse-domain scheme", "com.example.app:/oauth2redirect", undefined],
+		["legacy scheme", LEGACY_REDIRECT, undefined],
 	] as const)("accepts %s", async (_label, uri, applicationType) => {
 		const response = await register(createAuth(env), [uri], applicationType);
 		expect(response.status).toBe(201);
 		const body = (await response.json()) as { redirect_uris: string[] };
 		expect(body.redirect_uris).toEqual([uri]);
+	});
+
+	it("keeps an https client registered without application_type as web", async () => {
+		const response = await register(createAuth(env), [
+			"https://claude.ai/api/mcp/auth_callback",
+		]);
+		const body = (await response.json()) as { application_type?: string };
+		expect(body.application_type ?? "web").toBe("web");
+	});
+
+	it("Better Auth still needs a path on a host-bearing app scheme", async () => {
+		const response = await register(createAuth(env), ["goose://callback"]);
+		expect(response.status).toBe(400);
+		const body = (await response.json()) as { error: string };
+		expect(body.error).toBe("invalid_redirect_uri");
+		expect(logWarn).not.toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({ event: "oauth_register_redirect_rejected" }),
+		);
 	});
 
 	it.each([
@@ -266,12 +291,13 @@ describe("new dynamic registration after #36", () => {
 		"file:///etc/passwd",
 		"http://evil.example/cb",
 		"https://claude.ai/cb#x",
-		LEGACY_REDIRECT,
+		"vbscript:msgbox(1)",
+		"blob:https://claude.ai/x",
 	])("rejects %s with invalid_redirect_uri", async (uri) => {
 		const before = sqlite
 			.prepare("SELECT count(*) AS n FROM oauthClient")
 			.get() as { n: number };
-		const response = await register(createAuth(env), [uri], "native");
+		const response = await register(createAuth(env), [uri]);
 
 		expect(response.status).toBe(400);
 		const body = (await response.json()) as {
@@ -288,11 +314,9 @@ describe("new dynamic registration after #36", () => {
 	});
 
 	it("logs the rule and host only for a rejected registration", async () => {
-		await register(
-			createAuth(env),
-			["http://localhost.evil.com/cb?token=secret-value"],
-			"native",
-		);
+		await register(createAuth(env), [
+			"http://localhost.evil.com/cb?token=secret-value",
+		]);
 
 		const call = logWarn.mock.calls.find(
 			([, context]) =>

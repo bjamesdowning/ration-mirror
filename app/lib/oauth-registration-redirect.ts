@@ -1,28 +1,55 @@
 /**
- * Redirect URI policy for NEW dynamic client registrations (#36).
+ * Redirect URI DENYLIST for NEW dynamic client registrations (#36).
  *
- * `POST /api/auth/oauth2/register` accepts a redirect URI only when it is:
- * - `https:` with a host,
- * - loopback `http:` (parsed hostname exactly `localhost`, `127.0.0.1` or
- *   `[::1]`, any port or path), or
- * - a native MCP client scheme in `NATIVE_MCP_CALLBACK_PROTOCOLS`.
- * Everything else is refused: `javascript:`, `data:`, `file:`, non-loopback
- * `http:`, any fragment, any user info, anything `new URL()` cannot parse.
+ * `POST /api/auth/oauth2/register` refuses a redirect URI only when:
+ * - its scheme is in `REGISTRATION_DENIED_REDIRECT_SCHEMES` (script, data,
+ *   local-file and browser-internal schemes),
+ * - it is `http:` on anything but the exact loopback hosts `localhost`,
+ *   `127.0.0.1` or `[::1]` (parsed hostname),
+ * - it is `https:` without a host,
+ * - it has a fragment or user info, or `new URL()` cannot parse it.
+ * Every other scheme is allowed, so any desktop MCP client's own app scheme
+ * (`cursor:`, `warp:`, `goose:`, `zed:`, `com.example.app:` ...) registers.
  *
  * The scheme and host are always read from the parsed URL, never the raw
  * text, so case tricks, leading whitespace or control characters and
  * percent-encoded schemes cannot slip past.
  *
+ * Better Auth then applies its own RFC 8252 native rules: a custom scheme
+ * needs `scheme://host/path` or the reverse-domain `com.example.app:/path`.
+ *
  * Registration only. Authorize and token never call this, so clients
  * registered before #36 keep every redirect URI they already have.
  */
 
-import { NATIVE_MCP_CALLBACK_PROTOCOLS } from "./oauth.constants";
 import { isLoopbackHttpRedirect } from "./oauth-loopback-redirect";
+
+/**
+ * Schemes a new client may never register as a redirect target. Script and
+ * data schemes run or render attacker content in the browser; `file:`,
+ * `blob:`, `filesystem:`, `about:` and `view-source:` point at local or
+ * browser-internal content; `ws:`, `wss:`, `ftp:` and `mailto:` are not OAuth
+ * callbacks. `http:` is handled separately (loopback only).
+ */
+export const REGISTRATION_DENIED_REDIRECT_SCHEMES: ReadonlySet<string> =
+	new Set([
+		"javascript:",
+		"vbscript:",
+		"data:",
+		"file:",
+		"blob:",
+		"filesystem:",
+		"about:",
+		"view-source:",
+		"ws:",
+		"wss:",
+		"ftp:",
+		"mailto:",
+	]);
 
 /** RFC 7591 §3.2.2 error description; never echoes the submitted URI. */
 export const REGISTRATION_REDIRECT_URI_ERROR_DESCRIPTION =
-	"redirect_uris must use https, a loopback http address, or a supported app scheme, without a fragment";
+	"redirect_uris must not use a script, data, file or browser-internal scheme, plain http outside loopback, or a fragment";
 
 /** Which rule refused a redirect URI. Logged; never shown to the client. */
 export type RegistrationRedirectRejectRule =
@@ -32,7 +59,7 @@ export type RegistrationRedirectRejectRule =
 	| "userinfo"
 	| "https_without_host"
 	| "http_not_loopback"
-	| "scheme_not_allowed";
+	| "scheme_denied";
 
 export type RegistrationRedirectVerdict =
 	| { allowed: true }
@@ -42,10 +69,6 @@ export type RegistrationRedirectVerdict =
 			/** Parsed host only (never the full URI); null when there is none. */
 			redirectHost: string | null;
 	  };
-
-const NATIVE_SCHEMES: ReadonlySet<string> = new Set(
-	NATIVE_MCP_CALLBACK_PROTOCOLS,
-);
 
 function reject(
 	rule: RegistrationRedirectRejectRule,
@@ -79,9 +102,9 @@ export function checkRegistrationRedirectUri(
 			? { allowed: true }
 			: reject("http_not_loopback", url);
 	}
-	return NATIVE_SCHEMES.has(url.protocol)
-		? { allowed: true }
-		: reject("scheme_not_allowed", url);
+	return REGISTRATION_DENIED_REDIRECT_SCHEMES.has(url.protocol)
+		? reject("scheme_denied", url)
+		: { allowed: true };
 }
 
 export function isAllowedRegistrationRedirectUri(uri: string): boolean {

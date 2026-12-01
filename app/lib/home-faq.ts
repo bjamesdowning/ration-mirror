@@ -59,7 +59,7 @@ export function buildHomeFaqEntries(opts: {
 		{
 			question: "How do I connect Claude or Cursor?",
 			answer:
-				"Paste https://mcp.ration.mayutic.com/mcp into your MCP client settings for OAuth browser sign-in, or point autonomous agents at /auth.md to self-provision a kitchen. Select your household and authorize scopes for OAuth; claim ownership later when a human is ready. Manage grants in Hub → Settings → Connected Agents.",
+				"Paste https://mcp.ration.mayutic.com/mcp into your MCP client settings for OAuth browser sign-in, or point autonomous agents at /auth.md to self-provision a kitchen. Select your household and authorize scopes for OAuth; claim ownership later when a human is ready. Manage grants in Hub → Settings → Developer → MCP.",
 		},
 		{
 			question: "Where is my data stored?",

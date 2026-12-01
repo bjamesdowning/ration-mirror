@@ -27,7 +27,7 @@ Use a dedicated 32+ character random secret (never reuse `INTERCOM_MESSENGER_JWT
 2. Sign in as the **Fin service account** (not a personal admin).
 3. At `/oauth/select-org`, select the service account's **empty personal org**.
 4. Grant scopes: `offline_access`, `mcp:delegate`, and the granular `mcp:*` scopes Fin needs (read + write as required).
-5. Record the OAuth **client_id** from the DCR registration (Hub → Settings → Connected Agents, or `oauthClient` table).
+5. Record the OAuth **client_id** from the DCR registration (Hub → Settings → Developer → MCP, or `oauthClient` table).
 
 ## 3. Allowlist the Fin client
 

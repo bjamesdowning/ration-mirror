@@ -14,7 +14,7 @@
 
 ## Emergency grant revocation sweep
 
-1. User self-service: Hub → Settings → Connected Agents → Revoke.
+1. User self-service: Hub → Settings → Developer → MCP → Revoke.
 2. Admin: delete `oauthConsent` + revoke `oauthRefreshToken` for `user_id`.
 
 ## DCR abuse

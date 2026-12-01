@@ -19,7 +19,7 @@ tags:
 
 **On 30 November 2026, Ration's MCP server at `https://mcp.ration.mayutic.com/mcp` moved from the v1 TypeScript SDK to `@modelcontextprotocol/server` 2.3.1 and started speaking the `2026-07-28` revision of the Model Context Protocol. Clients built for 2025-era MCP keep working on the same endpoint with no new sign-in. Clients that speak `2026-07-28` get `server/discover` without signing in, cache hints on list results, and a confirm form before anything destructive runs. The upgrade was smaller than it sounds, because Ration's server was already stateless.**
 
-> **Update, 1 December 2026 (v1.13.4):** Ration's authorization server now supports Client ID Metadata Documents (CIMD), so an agent can sign in with an https URL as its client ID instead of registering first. Dynamic client registration still works, unchanged. The same release fixes a connection issue that affected some users connecting Claude or ChatGPT. Details in [Update: CIMD and a consent fix](#update-cimd-and-a-consent-fix-v1134).
+> **Update, 1 December 2026 (v1.13.4):** Ration's authorization server now supports Client ID Metadata Documents (CIMD), so an agent can sign in with an https URL as its client ID instead of registering first. Dynamic client registration still works, unchanged. The same release fixes a connection issue that affected some users connecting Claude or ChatGPT.
 
 This post walks through how we did it, with code from the repository, and is honest about what we didn't change. It covers Ration v1.13.0 and its follow-up, v1.13.1, both released on 30 November 2026.
 

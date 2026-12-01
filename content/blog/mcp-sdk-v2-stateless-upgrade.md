@@ -13,9 +13,13 @@ tags:
   - cloudflare workers
   - technical architecture
   - AI agent tools
+  - OAuth
+  - CIMD
 ---
 
 **On 30 November 2026, Ration's MCP server at `https://mcp.ration.mayutic.com/mcp` moved from the v1 TypeScript SDK to `@modelcontextprotocol/server` 2.3.1 and started speaking the `2026-07-28` revision of the Model Context Protocol. Clients built for 2025-era MCP keep working on the same endpoint with no new sign-in. Clients that speak `2026-07-28` get `server/discover` without signing in, cache hints on list results, and a confirm form before anything destructive runs. The upgrade was smaller than it sounds, because Ration's server was already stateless.**
+
+> **Update, 1 December 2026 (v1.13.4):** Ration's authorization server now supports Client ID Metadata Documents (CIMD), so an agent can sign in with an https URL as its client ID instead of registering first. Dynamic client registration still works, unchanged. The same release fixes a connection issue that affected some users connecting Claude or ChatGPT. Details in [Update: CIMD and a consent fix](#update-cimd-and-a-consent-fix-v1134).
 
 This post walks through how we did it, with code from the repository, and is honest about what we didn't change. It covers Ration v1.13.0 and its follow-up, v1.13.1, both released on 30 November 2026.
 
@@ -24,8 +28,9 @@ This post walks through how we did it, with code from the repository, and is hon
 - **SDK:** the MCP worker now builds its server with `@modelcontextprotocol/server` 2.3.1 (SDK v2) and serves it through `createMcpHandler` from Cloudflare's `agents/mcp/server`, with `legacy: "stateless"`.
 - **Two protocol eras, one endpoint:** 2025-era clients (`initialize`, then `tools/list` and `tools/call`) are served statelessly, with a `tools/list` that the SDK swap left byte-identical. `2026-07-28` clients get the new stateless protocol. The v1.13.1 follow-up changed the confirm contract and a few output fields on purpose (details below).
 - **Discovery:** `server/discover` is the only method that works without credentials, and it lists no tools. There's also a SEP-2127 server card at `/mcp/server-card` and an AI Catalog at `/.well-known/ai-catalog.json`.
+- **New in v1.13.4:** CIMD sign-in, with "Published by <host>" on the consent screen, and a fix for a connection issue that affected some Claude and ChatGPT users.
 - **New on the modern lane:** `resultType` on every result, `ttlMs`/`cacheScope` cache hints, server identity in `_meta`, and a confirm form (Multi Round-Trip Requests) for every destructive tool.
-- **What didn't change:** the stateless Workers design, OAuth 2.1 with PKCE and dynamic client registration, and the rule that every call is scoped to one kitchen. The SDK swap itself left the tool schemas unchanged.
+- **What didn't change:** the stateless Workers design, OAuth 2.1 with PKCE, and dynamic client registration (now alongside CIMD), and the rule that every call is scoped to one kitchen. The SDK swap itself left the tool schemas unchanged.
 
 ## What changed in MCP
 
@@ -228,6 +233,25 @@ The merge-request pipeline runs `lint`, `typecheck`, `unit`, `flag-check`, `e2e`
 
 We also checked the `confirm` fallback live while signed in, on the 2025-era lane: `remove_supply_item` without `confirm` returned `confirmation_required` with `outcome: "no_effect"`. The confirm form on the modern lane and `resultType` on `tools/call` are covered by unit tests and the modern lane of `mcp-e2e` in CI, not by a live signed-in run.
 
+## Update: CIMD and a consent fix (v1.13.4)
+
+The `2026-07-28` spec deprecates dynamic client registration in favour of Client ID Metadata Documents. In v1.13.4, released on 1 December 2026, Ration supports both.
+
+**How CIMD works in Ration.** A client can use an https URL as its `client_id`, for example `https://vscode.dev/oauth/client-metadata.json`. Ration fetches that document, checks it, and treats the client as public, with no client secret. Discovery metadata now advertises `client_id_metadata_document_supported: true`. The checks are strict:
+
+- The URL must be https on the default port, with a real path. IP addresses, local names and Ration's own domains are refused before any fetch.
+- The fetch follows no redirects, times out after 3 seconds and reads at most 5 KB.
+- The document's `client_id` must match the URL exactly, and it needs 1 to 20 allowed redirect URIs. Any secret or key in it is ignored.
+- Documents are cached for their `Cache-Control` max-age, between 5 minutes and 24 hours. If the publisher has a timeout, an outage or rate-limits us, the last good copy is used for up to 7 days. If the document is withdrawn (404 or 410) or turns invalid, the cached copy is dropped straight away.
+
+**Who published it.** On the consent screen, a CIMD client shows **Published by `<host>`** instead of "Unverified app", and the app's name only ever appears next to that host. If a web redirect goes to a different host than the publisher, the screen warns you.
+
+**DCR is unchanged.** Clients that register dynamically, such as Cursor, keep working, and nobody has to sign in again.
+
+**Claude already uses it.** When we connected Claude after the release, it signed in with CIMD on its own, and the consent screen showed its publisher.
+
+**The consent fix.** Before this release, clicking Authorize for a client with an https callback, such as Claude or ChatGPT, could do nothing for some users. The consent page submitted a form that redirected to the client's site, and our Content Security Policy (`form-action 'self'`) could cause the browser to block that redirect without telling anyone. Clients that return through Ration's own `/oauth/return` page, such as Cursor and native apps, weren't affected. The consent page now approves the connection in the background and then sends you to a destination Ration builds on the server. The security policy didn't change. That issue is fixed in v1.13.4, and if something does go wrong, the consent page says so in plain words instead of failing silently.
+
 ## What it adds for people and agent builders
 
 - **No new sign-in needed.** Existing connections in Claude, ChatGPT, Cursor, Grok Bot and other clients keep their OAuth grant or API key. Clients that cache tools should re-list to pick up v1.13.1's confirm changes.
@@ -242,7 +266,7 @@ We haven't measured latency or token changes for this upgrade, so this post does
 
 **Ration's MCP server was already stateless.** Ration runs on Cloudflare Workers, and the MCP worker has always built a fresh `McpServer` for every request. The v1.12.2 code calls this a "standard stateless MCP handler". A per-request server is also what the SDK's security advisory [GHSA-345p-7cg4-v4c7](https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-345p-7cg4-v4c7) asks for: reusing one server or transport across clients could leak responses between them (fixed in `@modelcontextprotocol/sdk` 1.26.0). The v2 equivalent, [GHSA-jm63-cq47-j5jp](https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-jm63-cq47-j5jp), was fixed in `@modelcontextprotocol/server` 2.3.0, so 2.3.1 is patched, and the advisory lists `createMcpHandler()` with a per-request factory as not affected. There were no protocol sessions, Durable Objects or sticky routing to remove. Cross-call state was already explicit: entity ids, pagination cursors and `operationKey` values for safe retries travel as ordinary tool arguments, which is the pattern the new spec recommends. That's why the migration was a factory swap, not a redesign. The flip side is that the server can't push `notifications/tools/list_changed` after a deploy, even though it declares `tools.listChanged`. Agents compare `get_context` `versions.toolsList` with the value they cached and list tools again when it changes. Since v1.13.1, that value is a build-time hash of the full published tool list.
 
-**Auth is the same.** Ration's Better Auth instance is the OAuth 2.1 authorization server, and the MCP worker is only the resource server. It validates tokens and never issues them. Clients still find it through protected-resource metadata, register with dynamic client registration, and sign in with the authorization code flow, using PKCE (S256 only) and refresh tokens. There's no `client_credentials` grant, so every token comes from a person's consent. Access tokens last one hour. API keys (`rtn_live_…`, stored only as a SHA-256 hash) still work as a Bearer header. The new spec deprecates DCR in favour of Client ID Metadata Documents but keeps DCR working for backwards compatibility. Ration's authorization server already advertises RFC 9207 `iss` support in its metadata, but it doesn't advertise CIMD yet.
+**Auth is the same.** Ration's Better Auth instance is the OAuth 2.1 authorization server, and the MCP worker is only the resource server. It validates tokens and never issues them. Clients still find it through protected-resource metadata, register with dynamic client registration or, since v1.13.4, a Client ID Metadata Document, and sign in with the authorization code flow, using PKCE (S256 only) and refresh tokens. There's no `client_credentials` grant, so every token comes from a person's consent. Access tokens last one hour. API keys (`rtn_live_…`, stored only as a SHA-256 hash) still work as a Bearer header. The new spec deprecates DCR in favour of Client ID Metadata Documents but keeps DCR working for backwards compatibility. Ration's authorization server advertises RFC 9207 `iss` support in its metadata, and since v1.13.4 it supports and advertises CIMD too (see above).
 
 **The SDK swap left the tool surface alone.** In v1.13.0 the listed tool schemas didn't change: same names, titles, draft-07 input schemas, annotations and sort order. Tool results keep the same `{ ok, … }` envelope, ISO 8601 dates and `invalid_input` errors with `details.field` for bad arguments. The v1.13.1 follow-up did change some things on purpose:
 
@@ -292,6 +316,14 @@ No. Only `server/discover` and the public server card work without credentials, 
 **What happens when an agent tries to delete something?**
 
 Every destructive tool needs `confirm: true`, and the instructions tell the agent to pass it only after you agree. On a `2026-07-28` client with form elicitation, Ration asks you directly with a confirm form instead, and nothing changes unless you tick the box.
+
+**Can I connect Ration to Claude or ChatGPT?**
+
+Yes. Add `https://mcp.ration.mayutic.com/mcp` as a custom connector, sign in, pick your kitchen and approve. If clicking Authorize did nothing for you before v1.13.4, that issue is fixed, so please try again.
+
+**What is a Client ID Metadata Document?**
+
+An https URL that an agent uses as its OAuth client ID. Ration fetches the document at that URL to learn the app's name and allowed redirects, so the agent doesn't have to register first, and the consent screen shows which site published it.
 
 ## Sources
 

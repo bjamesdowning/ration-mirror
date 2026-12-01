@@ -43,6 +43,7 @@
 - Symptom: Clicking **Authorize** on `/oauth/consent` does nothing; browser console shows `form-action 'self'` violation naming the consent URL (first hop in the redirect chain).
 - Cause: Chrome/Safari block form-POST redirect chains to `http://localhost:PORT/callback` (mcp-remote) when CSP `form-action` is `'self'` only. Native schemes (`cursor://`, `warp://`) already route via `/oauth/return`.
 - Fix: Consent success redirects localhost HTTP callbacks through `/oauth/return` (JS navigation bypasses `form-action`). Deploy >= v1.5.14. Do not relax global CSP to allow localhost.
+- https callbacks (Claude `https://claude.ai/api/mcp/auth_callback`, ChatGPT): fixed in v1.13.4. Authorize posts to `/oauth/consent/submit` with fetch (same-origin check, JSON `{ ok, redirectTo }`), and the page calls `window.location.assign` with the server-built URL. A cross-origin POST gets 403. Confirm in DevTools: `POST /oauth/consent/submit` returns 200, then a top-level navigation to the callback with `?code=`. A 302 on `POST /oauth/consent` means the page is pre-v1.13.4.
 - Confirm: After Authorize, browser briefly shows `/oauth/return` then lands on the MCP client callback with `?code=`.
 
 ## Never log

@@ -58,7 +58,18 @@ export const OAUTH_CONSENT_DEFAULT_CHECKED_SCOPES = ["mcp:read"] as const;
  */
 export const OAUTH_ORG_SELECTED_COOKIE = "ration_oauth_org_selected";
 
-/** Native MCP client callback URL schemes (custom URI handlers). */
+/**
+ * Native MCP client callback URL schemes (custom URI handlers).
+ *
+ * This is also the allowlist of custom schemes a NEW dynamic client
+ * registration may use in `redirect_uris` (#36), next to `https:` and
+ * loopback `http:` (RFC 8252 §7.3). See `oauth-registration-redirect.ts`.
+ * - `cursor:` and `warp:`: used by registered clients in production.
+ * - `vscode:` and `windsurf:`: VS Code and Windsurf MCP sign-in callbacks.
+ * Claude and ChatGPT register https callbacks; CLI clients use loopback.
+ * Checked at registration only: authorize and token keep accepting every
+ * redirect URI already stored on an existing client.
+ */
 export const NATIVE_MCP_CALLBACK_PROTOCOLS = [
 	"cursor:",
 	"warp:",

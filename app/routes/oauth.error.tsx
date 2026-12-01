@@ -1,12 +1,12 @@
 import { OAuthCard } from "~/components/oauth/OAuthCard";
 import { LEGAL_ENTITY } from "~/lib/legal-entity.constants";
-import { truncateRedirectUriForDisplay } from "~/lib/oauth-authorize-error.server";
+import { displayableHost } from "~/lib/oauth-authorize-error.server";
 
 export async function loader({ request }: { request: Request }) {
-	const params = new URL(request.url).searchParams;
-	// Truncate again: the query can be edited by hand.
-	const uri = truncateRedirectUriForDisplay(params.get("uri") ?? "");
-	return { uri: uri.length > 0 ? uri : null };
+	// The query can be edited by hand: show a parsed host or nothing.
+	return {
+		host: displayableHost(new URL(request.url).searchParams.get("host")),
+	};
 }
 
 export default function OAuthErrorPage({
@@ -21,11 +21,11 @@ export default function OAuthErrorPage({
 			error="This app asked to return somewhere it didn't register, so Ration stopped the sign-in."
 		>
 			<div className="space-y-4 text-sm text-carbon">
-				{loaderData.uri ? (
+				{loaderData.host ? (
 					<p>
-						Requested return address:{" "}
+						Requested return host:{" "}
 						<code className="break-all font-mono text-xs">
-							{loaderData.uri}
+							{loaderData.host}
 						</code>
 					</p>
 				) : null}

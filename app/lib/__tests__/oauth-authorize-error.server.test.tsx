@@ -3,11 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import OAuthErrorPage, { loader } from "~/routes/oauth.error";
 import {
-	AUTHORIZE_ERROR_URI_MAX_CHARS,
+	displayableHost,
+	redirectUriHost,
 	toAuthorizeRedirectErrorPage,
-	truncateRedirectUriForDisplay,
 } from "../oauth-authorize-error.server";
-import { REGISTRATION_REDIRECT_URI_ERROR_DESCRIPTION } from "../oauth-registration-redirect";
 
 const AUTHORIZE =
 	"https://ration.mayutic.com/api/auth/oauth2/authorize?client_id=c&redirect_uri=";
@@ -28,34 +27,69 @@ function browserRequest(redirectUri: string, accept = "text/html") {
 	});
 }
 
-describe("truncateRedirectUriForDisplay", () => {
-	it("keeps short URIs and truncates long ones with an ellipsis", () => {
-		expect(truncateRedirectUriForDisplay("https://claude.ai/cb")).toBe(
-			"https://claude.ai/cb",
-		);
-		const long = `https://example.com/${"a".repeat(300)}`;
-		const shown = truncateRedirectUriForDisplay(long);
-		expect(Array.from(shown)).toHaveLength(AUTHORIZE_ERROR_URI_MAX_CHARS + 1);
-		expect(shown.endsWith("…")).toBe(true);
+async function renderPage(query: string) {
+	const data = await loader({
+		request: new Request(`https://ration.mayutic.com/oauth/error?${query}`),
+	});
+	return {
+		data,
+		html: renderToStaticMarkup(<OAuthErrorPage loaderData={data} />),
+	};
+}
+
+describe("redirectUriHost / displayableHost", () => {
+	it.each([
+		["https://claude.ai/api/mcp/auth_callback?x=1", "claude.ai"],
+		["http://127.0.0.1:33418/callback", "127.0.0.1:33418"],
+		["cursor://anysphere.cursor-mcp/oauth/callback", "anysphere.cursor-mcp"],
+		["javascript:alert(1)", null],
+		["not a url", null],
+		[null, null],
+	])("redirectUriHost(%j) is %j", (uri, host) => {
+		expect(redirectUriHost(uri)).toBe(host);
+	});
+
+	it.each([
+		["claude.ai", "claude.ai"],
+		["Claude.AI", "claude.ai"],
+		["127.0.0.1:33418", "127.0.0.1:33418"],
+		["[::1]:8080", "[::1]:8080"],
+		["evil.example/phish?x=1", null],
+		["user@evil.example", null],
+		["<script>alert(1)</script>", null],
+		["Your account is locked call 555", null],
+		["", null],
+		[null, null],
+	])("displayableHost(%j) is %j", (value, host) => {
+		expect(displayableHost(value)).toBe(host);
 	});
 });
 
 describe("toAuthorizeRedirectErrorPage", () => {
-	it("sends a browser to the error page with the truncated URI", async () => {
-		const uri = `https://evil.example/${"x".repeat(400)}`;
+	it("sends a browser to the error page with the parsed host only", async () => {
 		const response = await toAuthorizeRedirectErrorPage(
-			browserRequest(uri),
+			browserRequest("https://evil.example/cb?token=secret-value"),
 			refusal(),
 		);
 		expect(response.status).toBe(302);
-		const location = new URL(
+		const location = response.headers.get("location") ?? "";
+		const target = new URL(location, "https://ration.mayutic.com");
+		expect(target.pathname).toBe("/oauth/error");
+		expect(target.searchParams.get("host")).toBe("evil.example");
+		expect(location).not.toContain("secret-value");
+		expect(location).not.toContain("cb");
+	});
+
+	it("omits the host when the redirect URI has none", async () => {
+		const response = await toAuthorizeRedirectErrorPage(
+			browserRequest("javascript:alert(1)"),
+			refusal(),
+		);
+		const target = new URL(
 			response.headers.get("location") ?? "",
 			"https://ration.mayutic.com",
 		);
-		expect(location.pathname).toBe("/oauth/error");
-		expect(location.searchParams.get("uri")).toBe(
-			truncateRedirectUriForDisplay(uri),
-		);
+		expect(target.searchParams.has("host")).toBe(false);
 	});
 
 	it("leaves API callers, other errors and other paths untouched", async () => {
@@ -89,38 +123,47 @@ describe("toAuthorizeRedirectErrorPage", () => {
 			),
 		).toBe(token);
 	});
-
-	it("keeps the support address out of error_description", () => {
-		expect(REGISTRATION_REDIRECT_URI_ERROR_DESCRIPTION).not.toContain("@");
-	});
 });
 
 describe("/oauth/error page", () => {
-	it("escapes and truncates the URI and points to support", async () => {
-		const hostile = `javascript:alert(1)//<script>alert(2)</script>${"y".repeat(300)}`;
-		const data = await loader({
-			request: new Request(
-				`https://ration.mayutic.com/oauth/error?reason=invalid_redirect&uri=${encodeURIComponent(hostile)}`,
-			),
-		});
-		expect(Array.from(data.uri ?? "")).toHaveLength(
-			AUTHORIZE_ERROR_URI_MAX_CHARS + 1,
+	it("shows the parsed host and the support line", async () => {
+		const { data, html } = await renderPage(
+			"reason=invalid_redirect&host=evil.example",
 		);
-
-		const html = renderToStaticMarkup(<OAuthErrorPage loaderData={data} />);
-		expect(html).not.toContain("<script>");
-		expect(html).toContain("&lt;script&gt;");
-		expect(html).not.toMatch(/href="javascript:/i);
-		expect(html).toContain("support@mayutic.com");
+		expect(data.host).toBe("evil.example");
+		expect(html).toContain("evil.example");
 		expect(html).toContain('href="mailto:support@mayutic.com"');
 	});
 
-	it("renders without a URI", async () => {
-		const data = await loader({
-			request: new Request("https://ration.mayutic.com/oauth/error"),
-		});
-		expect(data.uri).toBeNull();
-		const html = renderToStaticMarkup(<OAuthErrorPage loaderData={data} />);
+	it.each([
+		"Your Ration account is suspended. Call +1 555 0100 now",
+		"<script>alert(1)</script>",
+		"https://evil.example/phish?code=1",
+		"javascript:alert(document.cookie)",
+	])("never renders crafted ?uri= or ?host= text %j", async (crafted) => {
+		const query = new URLSearchParams({
+			reason: "invalid_redirect",
+			uri: crafted,
+			host: crafted,
+		}).toString();
+		const { data, html } = await renderPage(query);
+		expect(data.host).toBeNull();
+		expect(html).not.toContain(crafted);
+		expect(html).not.toContain("<script>");
+		expect(html).not.toContain("Requested return host");
+		expect(html).toContain("support@mayutic.com");
+	});
+
+	it("drops everything but the host from a host value with extra text", async () => {
+		const { html } = await renderPage("host=evil.example%2Fpay-here");
+		expect(html).not.toContain("pay-here");
+		expect(html).not.toContain("evil.example");
+	});
+
+	it("renders without a host", async () => {
+		const { data, html } = await renderPage("reason=invalid_redirect");
+		expect(data.host).toBeNull();
 		expect(html).toContain("Connection stopped");
+		expect(html).toContain("support@mayutic.com");
 	});
 });

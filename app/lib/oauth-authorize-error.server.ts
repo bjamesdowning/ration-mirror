@@ -4,22 +4,48 @@
  *
  * The JSON error and its `error_description` stay exactly as Better Auth
  * returns them for API callers. A browser navigation (Accept: text/html) is
- * sent to `/oauth/error` instead, which shows the requested URI as escaped
- * text, truncated, with a line pointing to support.
+ * sent to `/oauth/error` instead. Only the parsed host of the requested
+ * redirect URI travels in the query (`host`), and the page shows it only
+ * after re-parsing it as a bare host, so no other text from the request or
+ * the page URL is ever rendered.
  */
 
 export const AUTHORIZE_ERROR_PAGE_PATH = "/oauth/error";
 
-/** Longest redirect URI shown on the error page. */
-export const AUTHORIZE_ERROR_URI_MAX_CHARS = 120;
+/** Longest DNS name plus room for a port. */
+const MAX_HOST_CHARS = 260;
 
-/** Truncate for display; the result is rendered as text, never as a link. */
-export function truncateRedirectUriForDisplay(
-	uri: string,
-	max: number = AUTHORIZE_ERROR_URI_MAX_CHARS,
-): string {
-	const chars = Array.from(uri);
-	return chars.length <= max ? uri : `${chars.slice(0, max).join("")}…`;
+/** Parsed host of a redirect URI, or null when it won't parse or has none. */
+export function redirectUriHost(uri: string | null): string | null {
+	if (!uri) return null;
+	try {
+		const host = new URL(uri).host;
+		return host.length > 0 && host.length <= MAX_HOST_CHARS ? host : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Host from the error page query, or null. The value must parse as exactly a
+ * host (optionally with a port): no path, query, user info or other text.
+ */
+export function displayableHost(value: string | null): string | null {
+	if (!value || value.length > MAX_HOST_CHARS) return null;
+	let url: URL;
+	try {
+		url = new URL(`https://${value}/`);
+	} catch {
+		return null;
+	}
+	const exact =
+		url.host === value.toLowerCase() &&
+		url.pathname === "/" &&
+		url.search === "" &&
+		url.hash === "" &&
+		url.username === "" &&
+		url.password === "";
+	return exact ? url.host : null;
 }
 
 function isBrowserAuthorizeRequest(request: Request): boolean {
@@ -50,10 +76,12 @@ export async function toAuthorizeRedirectErrorPage(
 	if ((body as { error?: unknown } | null)?.error !== "invalid_redirect") {
 		return response;
 	}
-	const requested = new URL(request.url).searchParams.get("redirect_uri") ?? "";
+	const host = redirectUriHost(
+		new URL(request.url).searchParams.get("redirect_uri"),
+	);
 	const target = new URL(AUTHORIZE_ERROR_PAGE_PATH, request.url);
 	target.searchParams.set("reason", "invalid_redirect");
-	target.searchParams.set("uri", truncateRedirectUriForDisplay(requested));
+	if (host) target.searchParams.set("host", host);
 	return new Response(null, {
 		status: 302,
 		headers: {

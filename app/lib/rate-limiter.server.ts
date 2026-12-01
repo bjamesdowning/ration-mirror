@@ -268,6 +268,18 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
 		maxRequests: 10,
 		keyPrefix: "rate:oauth_register",
 	},
+	// Client ID Metadata Document fetches (#23). Counted only on a cache miss,
+	// so normal sign-ins never get near these; a hit returns a clear OAuth error.
+	oauth_cimd_host: {
+		windowMs: 60_000,
+		maxRequests: 30,
+		keyPrefix: "rate:oauth_cimd_host",
+	},
+	oauth_cimd_ip: {
+		windowMs: 60_000,
+		maxRequests: 20,
+		keyPrefix: "rate:oauth_cimd_ip",
+	},
 	oauth_introspect: {
 		windowMs: 60_000,
 		maxRequests: 60,

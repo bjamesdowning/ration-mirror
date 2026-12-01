@@ -20,7 +20,7 @@ Programmatic keys are stored as **hashes**; you see the plaintext **once** at cr
 
 ## AI app connections (MCP)
 
-AI apps connect through OAuth with PKCE, and every connection needs your sign-in, a household choice and your approval. The approval screen shows only details Ration signed itself, labels an app that registered itself as **Unverified app**, and shows where approving will send you. New apps can only register `https` addresses, local loopback addresses, or known AI app callbacks. Apps that never got approval are cleared out over time.
+AI apps connect through OAuth with PKCE, and every connection needs your sign-in, a household choice and your approval. The approval screen shows only details Ration signed itself, labels an app that registered itself as **Unverified app**, and shows where approving will send you. New apps can't register script, data or local-file addresses, or plain `http` outside your own computer. Apps that never got approval are cleared out over time.
 
 ## Rate limiting
 

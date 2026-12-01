@@ -5,7 +5,7 @@ import {
 	isAllowedRegistrationRedirectUri,
 } from "../oauth-registration-redirect";
 
-describe("registration redirect URI allowlist (#36)", () => {
+describe("registration redirect URI denylist (#36)", () => {
 	it.each([
 		"https://claude.ai/api/mcp/auth_callback",
 		"https://chatgpt.com/connector_platform_oauth_redirect",
@@ -18,26 +18,39 @@ describe("registration redirect URI allowlist (#36)", () => {
 		"vscode://vscode.github-authentication/did-authenticate",
 		"windsurf://codeium.windsurf/mcp-callback",
 		"CURSOR://anysphere.cursor-mcp/oauth/callback",
+		"goose://callback",
+		"goose://oauth/callback",
+		"zed://mcp/oauth/callback",
+		"my-made-up-app://callback/path",
+		"com.example.app:/oauth2redirect",
 	])("accepts %s", (uri) => {
 		expect(isAllowedRegistrationRedirectUri(uri)).toBe(true);
 	});
 
 	it.each([
-		["javascript:alert(1)", "scheme_not_allowed"],
-		["JaVaScript:alert(1)", "scheme_not_allowed"],
-		[" javascript:alert(1)", "scheme_not_allowed"],
-		["\tjavascript:alert(1)", "scheme_not_allowed"],
-		["\njavascript:alert(1)", "scheme_not_allowed"],
-		["java\tscript:alert(1)", "scheme_not_allowed"],
-		["java\nscript:alert(1)", "scheme_not_allowed"],
+		["javascript:alert(1)", "scheme_denied"],
+		["JaVaScript:alert(1)", "scheme_denied"],
+		[" javascript:alert(1)", "scheme_denied"],
+		["\tjavascript:alert(1)", "scheme_denied"],
+		["\njavascript:alert(1)", "scheme_denied"],
+		["java\tscript:alert(1)", "scheme_denied"],
+		["java\nscript:alert(1)", "scheme_denied"],
 		["java%0ascript:alert(1)", "unparseable"],
 		["java%0Ascript:alert(1)", "unparseable"],
 		["%0ajavascript:alert(1)", "unparseable"],
 		["javascript%3Aalert(1)", "unparseable"],
-		["data:text/html,<script>alert(1)</script>", "scheme_not_allowed"],
-		["file:///etc/passwd", "scheme_not_allowed"],
-		["vbscript:msgbox(1)", "scheme_not_allowed"],
-		["myapp://callback", "scheme_not_allowed"],
+		["data:text/html,<script>alert(1)</script>", "scheme_denied"],
+		["file:///etc/passwd", "scheme_denied"],
+		["vbscript:msgbox(1)", "scheme_denied"],
+		["VBScript:msgbox(1)", "scheme_denied"],
+		["blob:https://claude.ai/uuid", "scheme_denied"],
+		["about:blank", "scheme_denied"],
+		["view-source:https://claude.ai", "scheme_denied"],
+		["filesystem:https://claude.ai/temporary/x", "scheme_denied"],
+		["wss://evil.example/cb", "scheme_denied"],
+		["ftp://evil.example/cb", "scheme_denied"],
+		["mailto:a@example.com", "scheme_denied"],
+		["goose://callback#x", "fragment"],
 		["http://evil.example/cb", "http_not_loopback"],
 		["http://localhost.evil.com/cb", "http_not_loopback"],
 		["http://127.0.0.1.nip.io/cb", "http_not_loopback"],
@@ -72,7 +85,7 @@ describe("registration redirect URI allowlist (#36)", () => {
 		});
 		expect(checkRegistrationRedirectUri("javascript:alert(1)")).toEqual({
 			allowed: false,
-			rule: "scheme_not_allowed",
+			rule: "scheme_denied",
 			redirectHost: null,
 		});
 	});
@@ -82,7 +95,7 @@ describe("registration redirect URI allowlist (#36)", () => {
 			findRejectedRegistrationRedirectUri({
 				redirect_uris: ["https://claude.ai/cb", "file:///x"],
 			}),
-		).toMatchObject({ rule: "scheme_not_allowed" });
+		).toMatchObject({ rule: "scheme_denied" });
 		expect(
 			findRejectedRegistrationRedirectUri({
 				redirect_uris: ["https://claude.ai/cb", "cursor://a/b"],

@@ -33,7 +33,7 @@ Add the same MCP URL in your Claude MCP configuration. On first connect, complet
 | **Unable to complete authorization** after household pick | Usually a stale OAuth tab or pre-1.6.10 consent loop — revoke grant, remove MCP server, reconnect in one fresh tab |
 | Consent screen says **Unverified app** | Expected for AI clients that register themselves (Cursor, Claude, Warp, CLIs). Approve only if you started the connection from that client and the "sent to" host matches it. |
 | Browser shows **Connection stopped** | The client asked to return to an address it never registered. Remove the MCP server in the client and add the URL again. If it keeps happening, email support@mayutic.com with the address shown. |
-| Client registration fails with `invalid_redirect_uri` | Since v1.13.3, new registrations accept only `https`, loopback `http` (`localhost`, `127.0.0.1`, `[::1]`) and the `cursor:`, `warp:`, `vscode:` and `windsurf:` callbacks, with no fragment. Existing connections are not affected. |
+| Client registration fails with `invalid_redirect_uri` | Since v1.13.3, new registrations refuse `javascript:`, `data:`, `file:` and other script or browser-internal schemes, plain `http` outside `localhost`/`127.0.0.1`/`[::1]`, and fragments. Any app scheme (`cursor:`, `warp:`, `goose:` ...) is accepted when it has a path, for example `goose://oauth/callback`. Existing connections are not affected. |
 | Client requests an unknown `mcp:*` scope | Remove and re-add the MCP server after deploy; public discovery advertises only currently supported scopes. |
 
 ### First-party Copilot

@@ -102,6 +102,8 @@ export async function loader({
 					skipConsent: schema.oauthClient.skipConsent,
 					userId: schema.oauthClient.userId,
 					referenceId: schema.oauthClient.referenceId,
+					clientDiscoveryId: schema.oauthClient.clientDiscoveryId,
+					name: schema.oauthClient.name,
 				})
 				.from(schema.oauthClient)
 				.where(eq(schema.oauthClient.clientId, clientId))
@@ -279,6 +281,9 @@ export default function OAuthConsentPage({
 					clientId={loaderData.clientId}
 					redirectDestination={loaderData.redirectDestination}
 					unverified={loaderData.unverified}
+					publisherHost={loaderData.publisherHost}
+					clientName={loaderData.clientName}
+					redirectHostMismatch={loaderData.redirectHostMismatch}
 				/>
 			}
 			error={actionData?.error}

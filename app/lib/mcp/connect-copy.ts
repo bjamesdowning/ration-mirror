@@ -71,6 +71,20 @@ export const MCP_OAUTH_TROUBLESHOOTING = [
 		symptom: "Wrong pantry data",
 		fix: "Revoke and reconnect, choosing the correct household at the selection step.",
 	},
+	{
+		symptom: 'Consent screen says "Published by <host>"',
+		fix: "The client identified itself with a metadata document on that website, for example vscode.dev or claude.ai. Approve only if the host is the real website of the app you are connecting. If the screen also warns that the app sends you to a different website, approve only if you trust that site.",
+	},
+	{
+		symptom:
+			"Sign-in fails with invalid_client and a client metadata document message",
+		fix: "The client identifies itself with an https URL (a client metadata document) that Ration could not fetch or accept. The error_description says why: no response within 3 seconds, not served as application/json, larger than 5 KB, a redirect, a client_id that does not match its URL, or a redirect URI that is not allowed. Failures are remembered for 60 seconds, so wait a minute and try again; if it persists, update the client or contact its publisher.",
+	},
+	{
+		symptom:
+			"Sign-in fails with temporarily_unavailable (too many client metadata lookups)",
+		fix: "Too many metadata document lookups for one website or from one network in a minute. Wait a minute and connect again.",
+	},
 ] as const;
 
 /** Short positioning line for marketing surfaces. */

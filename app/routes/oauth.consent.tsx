@@ -360,8 +360,8 @@ export default function OAuthConsentPage({
 
 					<p className="text-xs text-muted">
 						By authorizing, you allow this agent to act on your behalf within
-						the selected permissions. Revoke access anytime in Hub Settings →
-						Connected Agents.
+						the selected permissions. Revoke access anytime in Hub → Settings →
+						Developer → MCP.
 					</p>
 
 					<div className="flex gap-3 pt-2">

@@ -78,7 +78,7 @@ Ration exposes an OAuth-first MCP server at \`https://mcp.ration.mayutic.com/mcp
 
 1. Paste the URL into an MCP-compatible client (Claude Desktop, Cursor, ChatGPT desktop, Zed).
 2. Complete browser sign-in, select your household, and approve scoped permissions.
-3. Revoke access anytime in Hub → Settings → Connected Agents.
+3. Revoke access anytime in Hub → Settings → Developer → MCP.
 
 Advanced: organization API keys with \`mcp:*\` scopes for manual header auth and REST v1 import/export.
 

@@ -1,7 +1,11 @@
+import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
 import type { AppLoadContext } from "react-router";
 import { Form, redirect } from "react-router";
 import { OAuthCard } from "~/components/oauth/OAuthCard";
-import { getSessionForOAuthFlow } from "~/lib/auth.server";
+import { OAuthConsentSummary } from "~/components/oauth/OAuthConsentSummary";
+import * as schema from "~/db/schema";
+import { getAuth, getSessionForOAuthFlow } from "~/lib/auth.server";
 import {
 	OAUTH_CONSENT_DEFAULT_CHECKED_SCOPES,
 	OAUTH_MCP_SCOPES,
@@ -9,6 +13,8 @@ import {
 	type OAuthMcpScope,
 } from "~/lib/oauth.constants";
 import { invokeOAuth2Consent } from "~/lib/oauth-auth-api.server";
+import { markOAuthClientConsented } from "~/lib/oauth-client-prune.server";
+import { buildOAuthConsentDisplay } from "~/lib/oauth-consent-display";
 import { appendClearOAuthOrgSelectedCookie } from "~/lib/oauth-cookies.server";
 import {
 	clearOAuthCorrelationCookie,
@@ -24,7 +30,7 @@ import {
 	decodeOAuthQueryFromForm,
 	encodeOAuthQueryForForm,
 	getSignedOAuthQuery,
-	parseScopesFromSignedQuery,
+	verifySignedOAuthQuery,
 } from "~/lib/oauth-query.server";
 import {
 	classifyOAuthClientRedirect,
@@ -35,9 +41,14 @@ import {
 	mapUnknownConsentError,
 	oauthErrorResponse,
 } from "~/lib/oauth-route-errors.server";
-import { logOAuthFlowEvent } from "~/lib/oauth-telemetry.server";
+import {
+	logOAuthFlowEvent,
+	oauthUserMessage,
+} from "~/lib/oauth-telemetry.server";
 
 const DEFAULT_CHECKED = new Set<string>(OAUTH_CONSENT_DEFAULT_CHECKED_SCOPES);
+
+type ConsentFlowErrorCode = "missing_oauth_query" | "flow_invalid";
 
 export async function loader({
 	request,
@@ -46,11 +57,33 @@ export async function loader({
 	request: Request;
 	context: AppLoadContext;
 }) {
+	const env = context.cloudflare.env;
 	const url = new URL(request.url);
-	const signed = getSignedOAuthQuery(url);
+	const correlationId = getOAuthCorrelationId(request);
+	const flowError = (errorCode: ConsentFlowErrorCode) => {
+		logOAuthFlowEvent({
+			step: "consent",
+			outcome: "error",
+			errorCode,
+			correlationId,
+		});
+		return {
+			ok: false as const,
+			flowError: oauthUserMessage(errorCode),
+			errorCode,
+		};
+	};
 
+	// #36: everything shown here comes from the verified signed query. A
+	// missing, tampered or expired query is an error, never raw URL params.
+	const signed = getSignedOAuthQuery(url);
 	if (!signed) {
-		throw redirect(`/oauth/sign-in${url.search}`);
+		return flowError("missing_oauth_query");
+	}
+	const { secret } = await getAuth(env).$context;
+	const verified = await verifySignedOAuthQuery(signed, secret);
+	if (!verified) {
+		return flowError("flow_invalid");
 	}
 
 	const session = await getSessionForOAuthFlow(context, request);
@@ -62,37 +95,30 @@ export async function loader({
 		throw redirect(buildOAuthPageUrl("/oauth/consent", signed));
 	}
 
-	const scopeParam =
-		url.searchParams.get("scope") ??
-		parseScopesFromSignedQuery(signed).join(" ");
-	const requestedScopes = scopeParam
-		.split(/\s+/)
-		.filter((s): s is OAuthMcpScope =>
-			(OAUTH_MCP_SCOPES as readonly string[]).includes(s),
-		);
-
-	const signedParams = new URLSearchParams(signed);
-	const clientId =
-		url.searchParams.get("client_id") ??
-		signedParams.get("client_id") ??
-		"Unknown client";
-	const redirectUri = signedParams.get("redirect_uri");
-	const requestsOfflineAccess =
-		parseScopesFromSignedQuery(signed).includes("offline_access");
-	const requestsNutrition = requestedScopes.some((scope) =>
-		scope.startsWith("mcp:nutrition:"),
-	);
+	const clientId = verified.get("client_id");
+	const [client] = clientId
+		? await drizzle(env.DB, { schema })
+				.select({
+					skipConsent: schema.oauthClient.skipConsent,
+					userId: schema.oauthClient.userId,
+					referenceId: schema.oauthClient.referenceId,
+				})
+				.from(schema.oauthClient)
+				.where(eq(schema.oauthClient.clientId, clientId))
+				.limit(1)
+		: [];
+	const display = client ? buildOAuthConsentDisplay(verified, client) : null;
+	if (!display) {
+		return flowError("flow_invalid");
+	}
 
 	return {
-		clientId,
-		redirectUri,
+		ok: true as const,
+		...display,
+		hasRequestedScopes: display.requestedScopes.length > 0,
 		oauthQueryB64: encodeOAuthQueryForForm(signed),
 		selectOrgHref: buildOAuthPageUrl("/oauth/select-org", signed),
-		requestedScopes,
-		hasRequestedScopes: requestedScopes.length > 0,
-		requestsOfflineAccess,
-		requestsNutrition,
-		correlationId: getOAuthCorrelationId(request),
+		correlationId,
 	};
 }
 
@@ -198,6 +224,10 @@ export async function action({
 			});
 		}
 
+		if (clientId) {
+			// Evidence for the #36 prune: this client has been approved.
+			await markOAuthClientConsented(env.DB, clientId);
+		}
 		logOAuthFlowEvent({
 			step: "consent",
 			outcome: "success",
@@ -231,24 +261,25 @@ export default function OAuthConsentPage({
 	loaderData: Awaited<ReturnType<typeof loader>>;
 	actionData?: { error?: string; errorCode?: string };
 }) {
+	if (!loaderData.ok) {
+		return (
+			<OAuthCard title="Authorize AI agent" error={loaderData.flowError}>
+				<p className="text-sm text-muted">
+					Restart the connection from your AI client.
+				</p>
+			</OAuthCard>
+		);
+	}
+
 	return (
 		<OAuthCard
 			title="Authorize AI agent"
 			description={
-				<>
-					<strong>{loaderData.clientId}</strong> is requesting access to your
-					Ration kitchen
-					{loaderData.redirectUri ? (
-						<>
-							{" "}
-							and will return to{" "}
-							<code className="text-xs break-all">
-								{loaderData.redirectUri}
-							</code>
-						</>
-					) : null}
-					. Only the permissions you select below are granted.
-				</>
+				<OAuthConsentSummary
+					clientId={loaderData.clientId}
+					redirectDestination={loaderData.redirectDestination}
+					unverified={loaderData.unverified}
+				/>
 			}
 			error={actionData?.error}
 		>

@@ -5,8 +5,43 @@
 
 export const OAUTH_CONSENT_SUBMIT_PATH = "/oauth/consent/submit";
 
+/** Shown in <noscript>: Authorize/Deny need JavaScript to submit. */
+export const OAUTH_CONSENT_NOSCRIPT_NOTE =
+	"Approving a connection needs JavaScript. Turn it on and reload, or contact support@mayutic.com.";
+
+/** Support address every consent submit error names. */
+export const OAUTH_CONSENT_SUPPORT_EMAIL = "support@mayutic.com";
+
+/*
+ * Fixed consent submit errors. Nothing from the response body or a URL is
+ * ever shown; the response picks one of these strings and nothing else.
+ */
+
+/** 403: the Origin / Sec-Fetch-Site check refused the POST. */
+export const OAUTH_CONSENT_FORBIDDEN_ERROR =
+	"Your browser blocked this request. Try again in the same tab, or contact support@mayutic.com.";
+
+/** 415, any other non-OK or unexpected response, or a guard refusal. */
 export const OAUTH_CONSENT_CLIENT_ERROR =
-	"Unable to complete authorization. Restart the connection from your AI client.";
+	"Something went wrong approving this connection. Please try again, or contact support@mayutic.com.";
+
+/** fetch rejected: offline, DNS, an extension cancelling the request. */
+export const OAUTH_CONSENT_NETWORK_ERROR =
+	"Couldn't reach Ration. Check your connection and try again, or contact support@mayutic.com.";
+
+/** Codes the page acts on (a restart link); never shown as text. */
+const KNOWN_ERROR_CODES = new Set([
+	"flow_expired",
+	"flow_invalid",
+	"flow_step_mismatch",
+	"flow_user_mismatch",
+	"consent_rejected",
+	"org_required",
+	"not_member",
+	"client_unknown",
+	"missing_oauth_query",
+	"redirect_missing",
+]);
 
 export type OAuthConsentSubmitResponseBody =
 	| { ok: true; redirectTo: string }
@@ -14,7 +49,21 @@ export type OAuthConsentSubmitResponseBody =
 
 export type OAuthConsentClientOutcome =
 	| { kind: "navigate"; url: string }
-	| { kind: "error"; error: string; errorCode?: string };
+	| {
+			kind: "error";
+			reason: "forbidden" | "network" | "failed";
+			error: string;
+			errorCode?: string;
+	  };
+
+function failed(errorCode?: string): OAuthConsentClientOutcome {
+	return {
+		kind: "error",
+		reason: "failed",
+		error: OAUTH_CONSENT_CLIENT_ERROR,
+		...(errorCode ? { errorCode } : {}),
+	};
+}
 
 /**
  * Only http(s) targets are navigated to. Native schemes and loopback arrive
@@ -63,7 +112,6 @@ export function consentFormToJson(
 type UntrustedSubmitBody = {
 	ok?: unknown;
 	redirectTo?: unknown;
-	error?: unknown;
 	errorCode?: unknown;
 };
 
@@ -101,11 +149,25 @@ export async function postOAuthConsent(
 			},
 		});
 	} catch {
-		return { kind: "error", error: OAUTH_CONSENT_CLIENT_ERROR };
+		// Offline, DNS, an extension cancelling the request, or the
+		// `redirect: "error"` guard.
+		return {
+			kind: "error",
+			reason: "network",
+			error: OAUTH_CONSENT_NETWORK_ERROR,
+		};
 	}
 
 	if (!isFromOrigin(response, deps.origin)) {
-		return { kind: "error", error: OAUTH_CONSENT_CLIENT_ERROR };
+		return failed();
+	}
+
+	if (response.status === 403) {
+		return {
+			kind: "error",
+			reason: "forbidden",
+			error: OAUTH_CONSENT_FORBIDDEN_ERROR,
+		};
 	}
 
 	let body: UntrustedSubmitBody | null = null;
@@ -120,17 +182,39 @@ export async function postOAuthConsent(
 		if (url) {
 			return { kind: "navigate", url };
 		}
-		return { kind: "error", error: OAUTH_CONSENT_CLIENT_ERROR };
+		return failed();
 	}
 
+	// 415, 400, 500 or anything unexpected: one fixed message. A known
+	// errorCode is kept only so the page can offer a restart link.
+	return failed(
+		typeof body?.errorCode === "string" && KNOWN_ERROR_CODES.has(body.errorCode)
+			? body.errorCode
+			: undefined,
+	);
+}
+
+export type ConsentSubmitError = { error?: string; errorCode?: string };
+
+/**
+ * Posts the consent and navigates only on success. Returns the fixed
+ * plain-words error to show otherwise; `navigate` is never called then.
+ */
+export async function submitConsentAndNavigate(
+	formData: FormData,
+	deps: {
+		fetch: typeof fetch;
+		origin: string;
+		navigate: (url: string) => void;
+	},
+): Promise<ConsentSubmitError | null> {
+	const outcome = await postOAuthConsent(formData, deps);
+	if (outcome.kind === "navigate") {
+		deps.navigate(outcome.url);
+		return null;
+	}
 	return {
-		kind: "error",
-		error:
-			typeof body?.error === "string" && body.error.length > 0
-				? body.error
-				: OAUTH_CONSENT_CLIENT_ERROR,
-		...(typeof body?.errorCode === "string"
-			? { errorCode: body.errorCode }
-			: {}),
+		error: outcome.error,
+		...(outcome.errorCode ? { errorCode: outcome.errorCode } : {}),
 	};
 }

@@ -32,6 +32,8 @@ const { isSameOriginConsentPost } = await import(
 );
 const {
 	OAUTH_CONSENT_CLIENT_ERROR,
+	OAUTH_CONSENT_FORBIDDEN_ERROR,
+	OAUTH_CONSENT_NETWORK_ERROR,
 	OAUTH_CONSENT_SUBMIT_PATH,
 	consentFormToJson,
 	postOAuthConsent,
@@ -486,27 +488,69 @@ describe("consent page client submit", () => {
 				),
 		],
 		[
-			"a non-2xx response that claims ok",
-			() =>
-				asBrowserResponse(
-					Response.json(
-						{ ok: true, redirectTo: CALLBACKS.claude },
-						{ status: 500 },
-					),
-				),
+			"a 415",
+			() => asBrowserResponse(Response.json({ ok: false }, { status: 415 })),
 		],
-	])("does not navigate for %s", async (_label, make) => {
+	])("does not navigate for %s (generic error)", async (_label, make) => {
 		const outcome = await postOAuthConsent(new FormData(), {
 			fetch: (async () => make()) as unknown as typeof fetch,
 			origin: ORIGIN,
 		});
 		expect(outcome).toEqual({
 			kind: "error",
+			reason: "failed",
 			error: OAUTH_CONSENT_CLIENT_ERROR,
 		});
 	});
 
-	it("surfaces the server's error message and code", async () => {
+	it("does not navigate for a 403 and says the browser blocked it", async () => {
+		const outcome = await postOAuthConsent(new FormData(), {
+			fetch: (async () =>
+				asBrowserResponse(
+					Response.json({ ok: false }, { status: 403 }),
+				)) as unknown as typeof fetch,
+			origin: ORIGIN,
+		});
+		expect(outcome).toEqual({
+			kind: "error",
+			reason: "forbidden",
+			error: OAUTH_CONSENT_FORBIDDEN_ERROR,
+		});
+	});
+
+	it("does not navigate when fetch rejects and says Ration was unreachable", async () => {
+		const outcome = await postOAuthConsent(new FormData(), {
+			fetch: (async () => {
+				throw new TypeError("Failed to fetch");
+			}) as unknown as typeof fetch,
+			origin: ORIGIN,
+		});
+		expect(outcome).toEqual({
+			kind: "error",
+			reason: "network",
+			error: OAUTH_CONSENT_NETWORK_ERROR,
+		});
+	});
+
+	it("does not navigate for a non-2xx response that claims ok", async () => {
+		const outcome = await postOAuthConsent(new FormData(), {
+			fetch: (async () =>
+				asBrowserResponse(
+					Response.json(
+						{ ok: true, redirectTo: CALLBACKS.claude },
+						{ status: 500 },
+					),
+				)) as unknown as typeof fetch,
+			origin: ORIGIN,
+		});
+		expect(outcome).toEqual({
+			kind: "error",
+			reason: "failed",
+			error: OAUTH_CONSENT_CLIENT_ERROR,
+		});
+	});
+
+	it("keeps a known error code but never echoes the server's text", async () => {
 		const outcome = await postOAuthConsent(new FormData(), {
 			fetch: (async () =>
 				asBrowserResponse(
@@ -519,7 +563,8 @@ describe("consent page client submit", () => {
 		});
 		expect(outcome).toEqual({
 			kind: "error",
-			error: "Expired.",
+			reason: "failed",
+			error: OAUTH_CONSENT_CLIENT_ERROR,
 			errorCode: "flow_invalid",
 		});
 	});

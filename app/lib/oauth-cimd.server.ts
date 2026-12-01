@@ -352,7 +352,10 @@ type CachedDocument = {
 	freshUntil: number;
 };
 
-type CachedFailure = { reason: CimdFailureReason; httpStatus?: number };
+export type CachedFailure = {
+	reason: CimdFailureReason;
+	httpStatus?: number;
+};
 
 async function sha256Hex(input: string): Promise<string> {
 	const digest = await crypto.subtle.digest(
@@ -412,6 +415,38 @@ function clientIpFrom(headers: Headers | undefined | null): string {
 	);
 }
 
+/**
+ * Failures that may be the publisher's server having a bad moment: a stale
+ * cached document is served for these only (timeout, network error, 5xx,
+ * 429). Anything else (404, 410, other 4xx, a redirect, a wrong content
+ * type, an oversized or invalid document) is refused without a stale copy.
+ */
+export function isCimdStaleEligible(failure: CachedFailure): boolean {
+	if (failure.reason === "timeout" || failure.reason === "network") {
+		return true;
+	}
+	if (failure.reason === "http_status" && failure.httpStatus !== undefined) {
+		return failure.httpStatus >= 500 || failure.httpStatus === 429;
+	}
+	return false;
+}
+
+/**
+ * The publisher removed the document (404, 410) or now serves one that fails
+ * validation: the cached copy is deleted so it can never be served again.
+ */
+export function isCimdDocumentWithdrawn(failure: CachedFailure): boolean {
+	if (failure.reason === "http_status") {
+		return failure.httpStatus === 404 || failure.httpStatus === 410;
+	}
+	return (
+		failure.reason === "invalid_json" ||
+		failure.reason === "client_id_mismatch" ||
+		failure.reason === "redirect_uri_denied" ||
+		failure.reason === "invalid_metadata"
+	);
+}
+
 function cimdError(reason: CimdFailureReason): APIError {
 	if (reason === "rate_limited_host" || reason === "rate_limited_ip") {
 		return new APIError("TOO_MANY_REQUESTS", {
@@ -426,9 +461,11 @@ function cimdError(reason: CimdFailureReason): APIError {
 }
 
 /**
- * Cache-first lookup. At most one fetch, and only on a cache miss. A failed
- * refetch serves a cached document up to 7 days old (with a warning);
- * failures are cached for 60 s.
+ * Cache-first lookup. At most one fetch, and only on a cache miss. A refetch
+ * that times out, hits a network error, a 5xx or a 429 serves a cached
+ * document up to 7 days old (with a warning). A 404, a 410 or a document
+ * that fails validation deletes the cached copy and is refused. Failures are
+ * cached for 60 s.
  */
 export async function lookupCimdDocument(
 	deps: CimdDiscoveryDeps,
@@ -482,7 +519,7 @@ export async function lookupCimdDocument(
 
 	const failure = await kvGetJson<CachedFailure>(deps.kv, failKey);
 	if (failure) {
-		if (stale) {
+		if (stale && isCimdStaleEligible(failure)) {
 			logLine("stale", failure);
 			return { doc: stale.doc, fetched: false };
 		}
@@ -526,7 +563,15 @@ export async function lookupCimdDocument(
 			...(err.httpStatus !== undefined ? { httpStatus: err.httpStatus } : {}),
 		};
 		await kvPutJson(deps.kv, failKey, failed, CIMD_NEGATIVE_CACHE_TTL_SEC);
-		if (stale) {
+		if (cached && isCimdDocumentWithdrawn(failed)) {
+			try {
+				await deps.kv.delete(docKey);
+			} catch {
+				// The negative cache still refuses for 60 s; the next refetch
+				// tries the delete again.
+			}
+		}
+		if (stale && isCimdStaleEligible(failed)) {
 			logLine("stale", failed);
 			return { doc: stale.doc, fetched: false };
 		}

@@ -472,6 +472,7 @@ describe("fetchCimdDocument", () => {
 describe("lookupCimdDocument", () => {
 	let clock: number;
 	let kv: KVNamespace;
+	let store: ReturnType<typeof createMemoryKV>["store"];
 	let counter = 0;
 	let id: string;
 	let host: string;
@@ -481,7 +482,7 @@ describe("lookupCimdDocument", () => {
 
 	beforeEach(() => {
 		clock = Date.UTC(2026, 11, 1, 12, 0, 0);
-		kv = createMemoryKV(now).kv;
+		({ kv, store } = createMemoryKV(now));
 		counter += 1;
 		// Fresh host per test: rate-limit windows live in module memory.
 		host = `client${counter}.example.com`;
@@ -574,6 +575,128 @@ describe("lookupCimdDocument", () => {
 		await expect(lookup()).resolves.toMatchObject({ fetched: false });
 		expect(fetchImpl).toHaveBeenCalledTimes(2);
 	});
+
+	/** Keys of cached documents (not failures, not rate-limit counters). */
+	const cachedDocKeys = () =>
+		[...store.keys()].filter((key) => key.startsWith("oauth:cimd:doc:"));
+
+	it.each([
+		[
+			"a timeout",
+			"timeout",
+			() => {
+				throw new DOMException("timed out", "TimeoutError");
+			},
+		],
+		[
+			"a network error",
+			"network",
+			() => {
+				throw new TypeError("fetch failed");
+			},
+		],
+		["a 500", "http_status", () => new Response("", { status: 500 })],
+		["a 503", "http_status", () => new Response("", { status: 503 })],
+		["a 429", "http_status", () => new Response("", { status: 429 })],
+	] as const)(
+		"serves the stale copy on %s, and keeps serving it while negative-cached",
+		async (_label, reason, respond) => {
+			await lookup();
+			clock += 2 * 24 * 3600 * 1000;
+			fetchImpl.mockImplementation(async () => respond());
+			logWarn.mockClear();
+			const stale = await lookup();
+			expect(stale).toMatchObject({ fetched: false });
+			expect(stale.doc.client_id).toBe(id);
+			expect(logWarn).toHaveBeenCalledWith(
+				"[OAuth] CIMD lookup",
+				expect.objectContaining({ cache: "stale", reason }),
+			);
+			await expect(lookup()).resolves.toMatchObject({ fetched: false });
+			expect(fetchImpl).toHaveBeenCalledTimes(2);
+			expect(cachedDocKeys()).toHaveLength(1);
+		},
+	);
+
+	it.each([
+		["a 404", () => new Response("gone", { status: 404 }), "http_status"],
+		["a 410", () => new Response("gone", { status: 410 }), "http_status"],
+		[
+			"a document with another client_id",
+			() => json({ ...DOC, client_id: "https://other.example.com/meta" }),
+			"client_id_mismatch",
+		],
+		[
+			"a document with a denied redirect URI",
+			() =>
+				json({ ...DOC, client_id: id, redirect_uris: ["javascript:alert(1)"] }),
+			"redirect_uri_denied",
+		],
+		[
+			"a document that is not valid JSON",
+			() =>
+				new Response("{nope", {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				}),
+			"invalid_json",
+		],
+	] as const)(
+		"on %s drops the cached copy, refuses and negative-caches for 60 s",
+		async (_label, respond, reason) => {
+			await lookup();
+			expect(cachedDocKeys()).toHaveLength(1);
+			clock += 2 * 24 * 3600 * 1000;
+			fetchImpl.mockImplementation(async () => respond());
+
+			const err = await failure(lookup());
+			expect(err.body).toEqual({
+				error: "invalid_client",
+				error_description: CIMD_ERROR_DESCRIPTIONS[reason],
+			});
+			expect(cachedDocKeys()).toHaveLength(0);
+
+			// Negative cache: refused again without a fetch for 60 s.
+			clock += 59_000;
+			const again = await failure(lookup());
+			expect(again.body.error).toBe("invalid_client");
+			expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+			// After 60 s the document is fetched again and accepted if fixed.
+			clock += 2_000;
+			fetchImpl.mockImplementation(async () => json(docBody));
+			await expect(lookup()).resolves.toMatchObject({ fetched: true });
+		},
+	);
+
+	it.each([
+		["a 403", () => new Response("", { status: 403 })],
+		[
+			"a redirect",
+			() =>
+				new Response("", {
+					status: 302,
+					headers: { location: "https://x.example.com/" },
+				}),
+		],
+		[
+			"a wrong content type",
+			() =>
+				new Response("{}", {
+					status: 200,
+					headers: { "content-type": "text/html" },
+				}),
+		],
+	] as const)(
+		"does not serve the stale copy on %s",
+		async (_label, respond) => {
+			await lookup();
+			clock += 2 * 24 * 3600 * 1000;
+			fetchImpl.mockImplementation(async () => respond());
+			const err = await failure(lookup());
+			expect(err.body.error).toBe("invalid_client");
+		},
+	);
 
 	it("does not serve a document older than 7 days", async () => {
 		await lookup();

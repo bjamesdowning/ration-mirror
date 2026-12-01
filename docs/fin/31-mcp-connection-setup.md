@@ -31,13 +31,16 @@ Add the same MCP URL in your Claude MCP configuration. On first connect, complet
 | Wrong pantry data | Revoke and reconnect; pick the correct household at selection |
 | Client reconnect loop | Client must support OAuth 2.1 / protected-resource discovery; restart connection from client (not an old browser tab) |
 | **Unable to complete authorization** after household pick | Usually a stale OAuth tab or pre-1.6.10 consent loop — revoke grant, remove MCP server, reconnect in one fresh tab |
+| Consent screen says **Unverified app** | Expected for AI clients that register themselves (Cursor, Claude, Warp, CLIs). Approve only if you started the connection from that client and the "sent to" host matches it. |
+| Browser shows **Connection stopped** | The client asked to return to an address it never registered. Remove the MCP server in the client and add the URL again. If it keeps happening, email support@mayutic.com with the address shown. |
+| Client registration fails with `invalid_redirect_uri` | Since v1.13.3, new registrations accept only `https`, loopback `http` (`localhost`, `127.0.0.1`, `[::1]`) and the `cursor:`, `warp:`, `vscode:` and `windsurf:` callbacks, with no fragment. Existing connections are not affected. |
 | Client requests an unknown `mcp:*` scope | Remove and re-add the MCP server after deploy; public discovery advertises only currently supported scopes. |
 
 ### First-party Copilot
 
 Ask Ration is first-party and does not use delegated MCP actor tokens. Native app and web copilot traffic authenticates as the signed-in user, then uses the same organization-scoped server logic as MCP tools.
 
-Support can correlate OAuth failures via Worker logs: `event=oauth_flow`, fields `step`, `outcome`, `error_code` (no tokens or signed query payloads).
+Support can correlate OAuth failures via Worker logs: `event=oauth_flow`, fields `step`, `outcome`, `error_code` (no tokens or signed query payloads). Refused registrations log `event=oauth_register_redirect_rejected` with `rule` and `redirectHost` only.
 
 ---
 

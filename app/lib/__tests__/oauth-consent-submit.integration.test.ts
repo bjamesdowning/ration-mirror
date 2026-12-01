@@ -94,10 +94,10 @@ async function register(redirectUri: string) {
 }
 
 /** /authorize → the signed oauth_query Better Auth puts on /oauth/consent. */
-async function signedConsentQuery() {
+async function signedConsentQuery(forClient = clientId) {
 	const params = new URLSearchParams({
 		response_type: "code",
-		client_id: clientId,
+		client_id: forClient,
 		redirect_uri: CLAUDE_CALLBACK,
 		scope: "mcp:read offline_access",
 		state: "state-submit",
@@ -116,7 +116,7 @@ async function signedConsentQuery() {
 	return signed as string;
 }
 
-async function submit(oauthQuery: string) {
+async function submit(oauthQuery: string, accept = true) {
 	return submitAction({
 		request: new Request(`${BASE}/oauth/consent/submit`, {
 			method: "POST",
@@ -126,7 +126,7 @@ async function submit(oauthQuery: string) {
 				"content-type": "application/json",
 			},
 			body: JSON.stringify({
-				accept: true,
+				accept,
 				oauth_query_b64: encodeOAuthQueryForForm(oauthQuery),
 				scopes: ["mcp:read"],
 				offline_access: true,
@@ -252,5 +252,36 @@ describe("POST /oauth/consent/submit with real Better Auth", () => {
 		expect(
 			((await tokenResponse.json()) as { access_token?: string }).access_token,
 		).toBeTruthy();
+	});
+});
+
+describe("Deny with real Better Auth (RFC 6749 §4.1.2.1)", () => {
+	// A fresh client each time: one that already has consent skips the screen.
+	it("returns the registered https callback with error=access_denied and the original state, and no code", async () => {
+		const signed = await signedConsentQuery(await register(CLAUDE_CALLBACK));
+		const before = codeRows();
+		const response = await submit(signed, false);
+
+		expect(response.status).toBe(200);
+		const body = (await response.json()) as { ok: boolean; redirectTo: string };
+		expect(body.ok).toBe(true);
+		const target = new URL(body.redirectTo);
+		expect(`${target.origin}${target.pathname}`).toBe(CLAUDE_CALLBACK);
+		expect(target.searchParams.get("error")).toBe("access_denied");
+		expect(target.searchParams.get("state")).toBe("state-submit");
+		expect(target.searchParams.has("code")).toBe(false);
+		expect(codeRows()).toBe(before);
+	});
+
+	it("refuses a Deny with a tampered oauth_query, with no redirect", async () => {
+		const signed = await signedConsentQuery(await register(CLAUDE_CALLBACK));
+		const response = await submit(
+			tamper(signed, (p) => p.set("redirect_uri", EVIL_CALLBACK)),
+			false,
+		);
+		expect(response.status).toBeGreaterThanOrEqual(400);
+		const text = await response.text();
+		expect(JSON.parse(text)).not.toHaveProperty("redirectTo");
+		expect(text).not.toContain("evil.example");
 	});
 });

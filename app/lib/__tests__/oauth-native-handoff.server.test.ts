@@ -172,6 +172,28 @@ describe("validateClientCallbackHandoffTarget", () => {
 		);
 	});
 
+	it("accepts the Deny response (error=access_denied) for native and loopback callbacks", () => {
+		for (const target of [
+			"warp://mcp/oauth2callback?error=access_denied&state=xyz",
+			"http://127.0.0.1:3335/oauth/callback?error=access_denied&state=xyz",
+		]) {
+			expect(validateClientCallbackHandoffTarget(target)).toBe(target);
+		}
+	});
+
+	it("rejects other OAuth errors and arbitrary https targets with access_denied", () => {
+		expect(
+			validateClientCallbackHandoffTarget(
+				"warp://mcp/oauth2callback?error=server_error&state=xyz",
+			),
+		).toBeNull();
+		expect(
+			validateClientCallbackHandoffTarget(
+				"https://evil.example/cb?error=access_denied&state=xyz",
+			),
+		).toBeNull();
+	});
+
 	it("rejects callbacks without codes", () => {
 		expect(
 			validateClientCallbackHandoffTarget(

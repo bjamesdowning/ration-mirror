@@ -33,9 +33,10 @@ type ConsentErrorResult = ReturnType<typeof data>;
 /**
  * Outcome of an Authorize/Deny submit. `destination` is built on the server
  * from Better Auth's oauth2Consent result: the client's registered
- * redirect_uri with code and state, or the same-origin /oauth/return handoff
+ * redirect_uri with code and state (Authorize) or error=access_denied and
+ * state (Deny, RFC 6749 §4.1.2.1), or the same-origin /oauth/return handoff
  * for native, loopback and Cursor-hosted callbacks. It never comes from the
- * request. It carries the authorization code, so it is never logged.
+ * request. It can carry the authorization code, so it is never logged.
  */
 export type OAuthConsentSubmitResult =
 	| { kind: "navigate"; destination: string; headers: Headers }
@@ -227,6 +228,30 @@ export async function submitOAuthConsent(
 		if (!accept) {
 			const denyHeaders = new Headers();
 			appendClearOAuthOrgSelectedCookie(denyHeaders, request);
+			// RFC 6749 §4.1.2.1: Deny returns to the client's registered
+			// redirect_uri with error=access_denied and the original state.
+			// Better Auth builds that URL from the verified oauth_query.
+			if (
+				classification.kind === "error" &&
+				classification.error === "access_denied"
+			) {
+				logOAuthFlowEvent({
+					step: "consent",
+					outcome: "error",
+					errorCode: "consent_rejected",
+					clientId,
+					correlationId,
+					durationMs: Date.now() - started,
+				});
+				clearOAuthCorrelationCookie(denyHeaders, request);
+				return {
+					kind: "navigate",
+					destination: shouldUseClientCallbackHandoff(redirectUrl)
+						? buildNativeCallbackHandoffPath(redirectUrl)
+						: redirectUrl,
+					headers: denyHeaders,
+				};
+			}
 			return fail(
 				oauthErrorResponse("consent_rejected", {
 					step: "consent",

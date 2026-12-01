@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
+import { type FormEvent, useEffect, useState } from "react";
 import type { AppLoadContext } from "react-router";
 import { Form, redirect } from "react-router";
 import { OAuthCard } from "~/components/oauth/OAuthCard";
@@ -8,39 +9,19 @@ import * as schema from "~/db/schema";
 import { getAuth, getSessionForOAuthFlow } from "~/lib/auth.server";
 import {
 	OAUTH_CONSENT_DEFAULT_CHECKED_SCOPES,
-	OAUTH_MCP_SCOPES,
 	OAUTH_SCOPE_LABELS,
 	type OAuthMcpScope,
 } from "~/lib/oauth.constants";
-import { invokeOAuth2Consent } from "~/lib/oauth-auth-api.server";
-import { markOAuthClientConsented } from "~/lib/oauth-client-prune.server";
+import { postOAuthConsent } from "~/lib/oauth-consent-client";
 import { buildOAuthConsentDisplay } from "~/lib/oauth-consent-display";
-import { appendClearOAuthOrgSelectedCookie } from "~/lib/oauth-cookies.server";
+import { submitOAuthConsent } from "~/lib/oauth-consent-submit.server";
+import { getOAuthCorrelationId } from "~/lib/oauth-correlation.server";
 import {
-	clearOAuthCorrelationCookie,
-	getOAuthCorrelationId,
-} from "~/lib/oauth-correlation.server";
-import {
-	buildNativeCallbackHandoffPath,
-	shouldUseClientCallbackHandoff,
-} from "~/lib/oauth-native-handoff.server";
-import {
-	buildConsentScopeForSubmit,
 	buildOAuthPageUrl,
-	decodeOAuthQueryFromForm,
 	encodeOAuthQueryForForm,
 	getSignedOAuthQuery,
 	verifySignedOAuthQuery,
 } from "~/lib/oauth-query.server";
-import {
-	classifyOAuthClientRedirect,
-	getSafeAuthRedirectUrl,
-	mapOAuthCallbackError,
-} from "~/lib/oauth-redirect.server";
-import {
-	mapUnknownConsentError,
-	oauthErrorResponse,
-} from "~/lib/oauth-route-errors.server";
 import {
 	logOAuthFlowEvent,
 	oauthUserMessage,
@@ -124,6 +105,11 @@ export async function loader({
 	};
 }
 
+/**
+ * Native form POST fallback. The page normally submits through
+ * /oauth/consent/submit with fetch (see OAuthConsentPage); this keeps a
+ * direct POST working for same-origin destinations such as /oauth/return.
+ */
 export async function action({
 	request,
 	context,
@@ -131,129 +117,11 @@ export async function action({
 	request: Request;
 	context: AppLoadContext;
 }) {
-	const session = await getSessionForOAuthFlow(context, request);
-	const env = context.cloudflare.env;
-	const correlationId = getOAuthCorrelationId(request);
-
-	if (!session) {
-		return oauthErrorResponse("flow_invalid", {
-			step: "consent",
-			correlationId,
-		});
+	const result = await submitOAuthConsent(request, context);
+	if (result.kind === "navigate") {
+		throw redirect(result.destination, { headers: result.headers });
 	}
-
-	const form = await request.formData();
-	const accept = form.get("accept") === "true";
-	const oauthQueryB64 = form.get("oauth_query_b64");
-	const oauthQuery =
-		typeof oauthQueryB64 === "string"
-			? decodeOAuthQueryFromForm(oauthQueryB64)
-			: null;
-	const selectedScopes = form
-		.getAll("scopes")
-		.map(String)
-		.filter((s): s is OAuthMcpScope =>
-			(OAUTH_MCP_SCOPES as readonly string[]).includes(s),
-		);
-	const offlineAccessSelected = form.get("offline_access") === "true";
-
-	if (!oauthQuery) {
-		return oauthErrorResponse("missing_oauth_query", {
-			step: "consent",
-			correlationId,
-		});
-	}
-
-	if (!new URLSearchParams(oauthQuery).get("sig")) {
-		return oauthErrorResponse("flow_invalid", {
-			step: "consent",
-			correlationId,
-		});
-	}
-
-	const started = Date.now();
-	const clientId =
-		new URLSearchParams(oauthQuery).get("client_id") ?? undefined;
-
-	try {
-		const result = await invokeOAuth2Consent(env, request, {
-			accept,
-			oauth_query: oauthQuery,
-			...(accept
-				? {
-						scope: buildConsentScopeForSubmit(selectedScopes, oauthQuery, {
-							offlineAccessSelected,
-						}),
-					}
-				: {}),
-		});
-
-		const redirectUrl = getSafeAuthRedirectUrl(result);
-		if (!redirectUrl) {
-			return oauthErrorResponse("redirect_missing", {
-				step: "consent",
-				clientId,
-				correlationId,
-			});
-		}
-
-		const classification = classifyOAuthClientRedirect(redirectUrl);
-
-		if (!accept) {
-			const denyHeaders = new Headers();
-			appendClearOAuthOrgSelectedCookie(denyHeaders, request);
-			return oauthErrorResponse("consent_rejected", {
-				step: "consent",
-				clientId,
-				correlationId,
-				headers: denyHeaders,
-			});
-		}
-
-		if (classification.kind === "error") {
-			return oauthErrorResponse(mapOAuthCallbackError(classification.error), {
-				step: "consent",
-				clientId,
-				correlationId,
-			});
-		}
-
-		if (classification.kind !== "code" && classification.kind !== "internal") {
-			return oauthErrorResponse("redirect_missing", {
-				step: "consent",
-				clientId,
-				correlationId,
-			});
-		}
-
-		if (clientId) {
-			// Evidence for the #36 prune: this client has been approved.
-			await markOAuthClientConsented(env.DB, clientId);
-		}
-		logOAuthFlowEvent({
-			step: "consent",
-			outcome: "success",
-			clientId,
-			correlationId,
-			durationMs: Date.now() - started,
-		});
-		const redirectHeaders = new Headers();
-		clearOAuthCorrelationCookie(redirectHeaders, request);
-		appendClearOAuthOrgSelectedCookie(redirectHeaders, request);
-		const destination = shouldUseClientCallbackHandoff(redirectUrl)
-			? buildNativeCallbackHandoffPath(redirectUrl)
-			: redirectUrl;
-		throw redirect(destination, { headers: redirectHeaders });
-	} catch (error) {
-		if (error instanceof Response) {
-			throw error;
-		}
-		return mapUnknownConsentError(error, {
-			step: "consent",
-			clientId,
-			correlationId,
-		});
-	}
+	return result.response;
 }
 
 export default function OAuthConsentPage({
@@ -263,6 +131,47 @@ export default function OAuthConsentPage({
 	loaderData: Awaited<ReturnType<typeof loader>>;
 	actionData?: { error?: string; errorCode?: string };
 }) {
+	// Buttons stay disabled until hydration so every click goes through
+	// fetch: a native POST would 302 cross-origin, which CSP form-action
+	// blocks. Raw fetch rather than useFetcher so the response's origin and
+	// redirect status can be checked before navigating.
+	const [hydrated, setHydrated] = useState(false);
+	const [pending, setPending] = useState(false);
+	const [submitError, setSubmitError] = useState<{
+		error?: string;
+		errorCode?: string;
+	} | null>(null);
+	useEffect(() => {
+		setHydrated(true);
+	}, []);
+
+	async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		if (pending) return;
+		const submitter = (event.nativeEvent as SubmitEvent).submitter;
+		const formData = new FormData(event.currentTarget);
+		formData.set(
+			"accept",
+			submitter instanceof HTMLButtonElement && submitter.value === "true"
+				? "true"
+				: "false",
+		);
+		setPending(true);
+		setSubmitError(null);
+		const outcome = await postOAuthConsent(formData, {
+			fetch: window.fetch.bind(window),
+			origin: window.location.origin,
+		});
+		if (outcome.kind === "navigate") {
+			window.location.assign(outcome.url);
+			return;
+		}
+		setPending(false);
+		setSubmitError(outcome);
+	}
+
+	const shownError = submitError ?? actionData;
+
 	if (!loaderData.ok) {
 		return (
 			<OAuthCard title="Authorize AI agent" error={loaderData.flowError}>
@@ -286,10 +195,10 @@ export default function OAuthConsentPage({
 					redirectHostMismatch={loaderData.redirectHostMismatch}
 				/>
 			}
-			error={actionData?.error}
+			error={shownError?.error}
 		>
-			{actionData?.errorCode === "flow_invalid" ||
-			actionData?.errorCode === "missing_oauth_query" ? (
+			{shownError?.errorCode === "flow_invalid" ||
+			shownError?.errorCode === "missing_oauth_query" ? (
 				<p className="mb-4 text-sm text-muted">
 					<a
 						href={loaderData.selectOrgHref}
@@ -307,7 +216,12 @@ export default function OAuthConsentPage({
 					the connection from your AI client.
 				</p>
 			) : (
-				<Form method="post" reloadDocument className="space-y-4">
+				<Form
+					method="post"
+					reloadDocument
+					onSubmit={handleSubmit}
+					className="space-y-4"
+				>
 					<input
 						type="hidden"
 						name="oauth_query_b64"
@@ -369,7 +283,8 @@ export default function OAuthConsentPage({
 							type="submit"
 							name="accept"
 							value="true"
-							className="flex-1 rounded-xl bg-hyper-green py-3 font-mono text-sm font-bold text-on-hyper-green"
+							disabled={!hydrated || pending}
+							className="flex-1 rounded-xl bg-hyper-green py-3 font-mono text-sm font-bold text-on-hyper-green disabled:opacity-60"
 						>
 							Authorize
 						</button>
@@ -377,7 +292,8 @@ export default function OAuthConsentPage({
 							type="submit"
 							name="accept"
 							value="false"
-							className="flex-1 rounded-xl border border-platinum/50 py-3 font-mono text-sm text-carbon"
+							disabled={!hydrated || pending}
+							className="flex-1 rounded-xl border border-platinum/50 py-3 font-mono text-sm text-carbon disabled:opacity-60"
 						>
 							Deny
 						</button>

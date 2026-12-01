@@ -18,6 +18,10 @@ Data is partitioned by **organization**. Queries always anchor on the **verified
 
 Programmatic keys are stored as **hashes**; you see the plaintext **once** at creation. Comparisons use **constant-time** checks to reduce timing side channels.
 
+## AI app connections (MCP)
+
+AI apps connect through OAuth with PKCE, and every connection needs your sign-in, a household choice and your approval. The approval screen shows only details Ration signed itself, labels an app that registered itself as **Unverified app**, and shows where approving will send you. New apps can't register script, data or local-file addresses, or plain `http` outside your own computer. Apps that never got approval are cleared out over time.
+
 ## Rate limiting
 
 Sensitive endpoints (AI, search, auth, public share links, MCP) use **rate limits** backed by global counters so abuse cannot silently exhaust your bill or neighbors’ stability. Some layers **fail open** if the counter store is unavailable—availability first, with logging for operators.

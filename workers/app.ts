@@ -150,7 +150,8 @@ export default {
 	 *     expired leases). Awaited in-handler so it is one D1 writer, not
 	 *     parallel waitUntil.
 	 *   03:00 UTC daily — serialized D1 hygiene (sessions, queue_job, nutrition
-	 *     retention, orphan kitchens, Flight Recorder, cargo status) then
+	 *     retention, never-consented OAuth clients, orphan kitchens, Flight
+	 *     Recorder, cargo status) then
 	 *     re-engagement email on a separate waitUntil.
 	 */
 	async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {

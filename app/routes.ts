@@ -65,6 +65,7 @@ export default [
 	route("oauth/consent", "routes/oauth.consent.tsx"),
 	route("oauth/select-org", "routes/oauth.select-org.tsx"),
 	route("oauth/return", "routes/oauth.return.tsx"),
+	route("oauth/error", "routes/oauth.error.tsx"),
 
 	// Hub
 	route("hub", "routes/hub.tsx", [

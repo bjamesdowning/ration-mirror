@@ -31,13 +31,16 @@ Add the same MCP URL in your Claude MCP configuration. On first connect, complet
 | Wrong pantry data | Revoke and reconnect; pick the correct household at selection |
 | Client reconnect loop | Client must support OAuth 2.1 / protected-resource discovery; restart connection from client (not an old browser tab) |
 | **Unable to complete authorization** after household pick | Usually a stale OAuth tab or pre-1.6.10 consent loop — revoke grant, remove MCP server, reconnect in one fresh tab |
+| Consent screen says **Unverified app** | Expected for AI clients that register themselves (Cursor, Claude, Warp, CLIs). Approve only if you started the connection from that client and the "sent to" host matches it. |
+| Browser shows **Connection stopped** | The client asked to return to an address it never registered. Remove the MCP server in the client and add the URL again. If it keeps happening, email support@mayutic.com with the host shown. |
+| Client registration fails with `invalid_redirect_uri` | The `error_description` says which rule failed. Since v1.13.3, new registrations refuse `javascript:`, `data:`, `file:` and other script or browser-internal schemes, plain `http` outside `localhost`/`127.0.0.1`/`[::1]`, and fragments. Any app scheme (`cursor:`, `warp:`, `goose:` ...) is accepted when it has a path, for example `goose://oauth/callback`. Existing connections are not affected. New Cursor and Warp registrations, refused since about 18 Oct 2026, work again from v1.13.3. |
 | Client requests an unknown `mcp:*` scope | Remove and re-add the MCP server after deploy; public discovery advertises only currently supported scopes. |
 
 ### First-party Copilot
 
 Ask Ration is first-party and does not use delegated MCP actor tokens. Native app and web copilot traffic authenticates as the signed-in user, then uses the same organization-scoped server logic as MCP tools.
 
-Support can correlate OAuth failures via Worker logs: `event=oauth_flow`, fields `step`, `outcome`, `error_code` (no tokens or signed query payloads).
+Support can correlate OAuth failures via Worker logs: `event=oauth_flow`, fields `step`, `outcome`, `error_code` (no tokens or signed query payloads). Refused registrations log `event=oauth_register_redirect_rejected` with `rule` and `redirectHost` only.
 
 ---
 

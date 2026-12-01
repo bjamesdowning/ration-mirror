@@ -1,3 +1,4 @@
+import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import type { OAuthMcpScope } from "./oauth.constants";
 
 export type OAuthPagePath =
@@ -19,6 +20,20 @@ export function getSignedOAuthQuery(url: URL): string | null {
 		return qs.length > 0 ? qs : null;
 	}
 	return null;
+}
+
+/**
+ * Verify a Better Auth signed oauth_query (HMAC `sig` and `exp`) with the
+ * auth secret, the same check `/oauth2/consent` runs on submit. Returns the
+ * verified params, or null when the query is missing, tampered or expired.
+ */
+export async function verifySignedOAuthQuery(
+	signedQuery: string | null,
+	secret: string,
+): Promise<URLSearchParams | null> {
+	if (!signedQuery) return null;
+	if (!(await verifyOAuthQueryParams(signedQuery, secret))) return null;
+	return new URLSearchParams(signedQuery);
 }
 
 /** Build a Ration OAuth page URL with a single opaque signed query param. */

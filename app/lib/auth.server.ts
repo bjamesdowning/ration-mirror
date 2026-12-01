@@ -50,6 +50,7 @@ import {
 	isAuthorizeRedirectAllowed,
 	matchesRegisteredRedirectUri,
 } from "./oauth-loopback-redirect";
+import { findRejectedRegistrationRedirectUri } from "./oauth-registration-redirect";
 import { isUserPurgePending } from "./purge-pending.server";
 import {
 	buildStarterMealStatements,
@@ -199,6 +200,24 @@ export function createAuth(env: Cloudflare.Env): Auth {
 		},
 		hooks: {
 			before: createAuthMiddleware(async (ctx) => {
+				// New dynamic registrations only (#36). Existing clients never
+				// reach this check, so their stored redirect URIs keep working.
+				if (ctx.path === "/oauth2/register") {
+					const rejected = findRejectedRegistrationRedirectUri(ctx.body);
+					if (rejected) {
+						// Rule and host only: never the full URI, tokens or secrets.
+						log.warn("[OAuth] Registration redirect URI rejected", {
+							event: "oauth_register_redirect_rejected",
+							rule: rejected.rule,
+							redirectHost: rejected.redirectHost,
+						});
+						throw new APIError("BAD_REQUEST", {
+							error: "invalid_redirect_uri",
+							error_description: rejected.errorDescription,
+						});
+					}
+					return;
+				}
 				if (ctx.path !== "/oauth2/authorize") return;
 				const allowed = await isAuthorizeRedirectAllowed(
 					ctx.query as Record<string, unknown> | undefined,
@@ -248,6 +267,11 @@ export function createAuth(env: Cloudflare.Env): Auth {
 					}),
 				allowDynamicClientRegistration: true,
 				allowUnauthenticatedClientRegistration: true,
+				// Desktop MCP clients (Cursor, MCP SDK 1.x, older Claude Code) omit
+				// application_type; the "web" default would refuse their app-scheme
+				// and loopback callbacks. "infer" treats those as native; https-only
+				// clients stay web. The #36 denylist runs first in hooks.before.
+				clientRegistrationDefaultApplicationType: "infer",
 				scopes: [...OAUTH_PROVIDER_SCOPES],
 				clientRegistrationDefaultScopes: [...OAUTH_REGISTRATION_DEFAULT_SCOPES],
 				clientRegistrationAllowedScopes: [...OAUTH_REGISTRATION_SCOPES],

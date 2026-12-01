@@ -30,7 +30,9 @@ const {
 	lookupCimdDocument,
 	validateCimdDocument,
 } = await import("../oauth-cimd.server");
-const { RATE_LIMITS } = await import("../rate-limiter.server");
+const { RATE_LIMITS, getRateLimitStatus } = await import(
+	"../rate-limiter.server"
+);
 
 const ID = "https://client.example.com/oauth/metadata.json";
 const DOC = {
@@ -722,7 +724,7 @@ describe("lookupCimdDocument", () => {
 		expect(fetchImpl).not.toHaveBeenCalled();
 	});
 
-	it("returns a clear OAuth error when the per-host limit is hit", async () => {
+	it("returns a clear OAuth error when the per-host limit is hit, across many IPs", async () => {
 		const max = RATE_LIMITS.oauth_cimd_host.maxRequests;
 		for (let i = 0; i < max; i += 1) {
 			await lookup(`https://${host}/c/${i}`, `192.0.2.${i}`);
@@ -749,6 +751,45 @@ describe("lookupCimdDocument", () => {
 			error: "temporarily_unavailable",
 			error_description: CIMD_ERROR_DESCRIPTIONS.rate_limited_ip,
 		});
+	});
+
+	it("checks the per-IP limit first, so an IP over its limit does not use up the host bucket", async () => {
+		const ipMax = RATE_LIMITS.oauth_cimd_ip.maxRequests;
+		const hostMax = RATE_LIMITS.oauth_cimd_host.maxRequests;
+		const sprayIp = `203.0.113.${(counter + 100) % 250}`;
+		// Use up the spraying IP's budget on other hosts.
+		for (let i = 0; i < ipMax; i += 1) {
+			await lookup(`https://spray${counter}-${i}.example.com/meta`, sprayIp);
+		}
+		// Now it sprays fake paths on the publisher's host, past the host limit.
+		for (let i = 0; i <= hostMax; i += 1) {
+			const err = await failure(lookup(`https://${host}/fake/${i}`, sprayIp));
+			expect(err.body.error_description).toBe(
+				CIMD_ERROR_DESCRIPTIONS.rate_limited_ip,
+			);
+		}
+		expect(
+			(await getRateLimitStatus(kv, "oauth_cimd_host", host)).remaining,
+		).toBe(hostMax);
+
+		// A real user of that publisher still gets through.
+		const fetchesBefore = fetchImpl.mock.calls.length;
+		await expect(lookup(id, "192.0.2.77")).resolves.toMatchObject({
+			fetched: true,
+		});
+		expect(fetchImpl).toHaveBeenCalledTimes(fetchesBefore + 1);
+	});
+
+	it("charges both the IP and the host bucket for a normal cache miss, and neither for a hit", async () => {
+		const ip = `198.18.0.${counter % 250}`;
+		await lookup(id, ip);
+		await lookup(id, ip);
+		expect((await getRateLimitStatus(kv, "oauth_cimd_ip", ip)).remaining).toBe(
+			RATE_LIMITS.oauth_cimd_ip.maxRequests - 1,
+		);
+		expect(
+			(await getRateLimitStatus(kv, "oauth_cimd_host", host)).remaining,
+		).toBe(RATE_LIMITS.oauth_cimd_host.maxRequests - 1);
 	});
 
 	it("does not count cache hits against the limits", async () => {

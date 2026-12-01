@@ -44,6 +44,7 @@
 - Cause: Chrome/Safari block form-POST redirect chains to `http://localhost:PORT/callback` (mcp-remote) when CSP `form-action` is `'self'` only. Native schemes (`cursor://`, `warp://`) already route via `/oauth/return`.
 - Fix: Consent success redirects localhost HTTP callbacks through `/oauth/return` (JS navigation bypasses `form-action`). Deploy >= v1.5.14. Do not relax global CSP to allow localhost.
 - https callbacks (Claude `https://claude.ai/api/mcp/auth_callback`, ChatGPT): fixed in v1.13.4. Authorize posts to `/oauth/consent/submit` with fetch (same-origin check, JSON `{ ok, redirectTo }`), and the page calls `window.location.assign` with the server-built URL. A cross-origin POST gets 403. Confirm in DevTools: `POST /oauth/consent/submit` returns 200, then a top-level navigation to the callback with `?code=`. A 302 on `POST /oauth/consent` means the page is pre-v1.13.4.
+- Deny (v1.13.5): `POST /oauth/consent/submit` returns 200 with `redirectTo` set to the client's callback with `error=access_denied&state=…` (native and loopback via `/oauth/return`). The client then shows its own "denied" or "No authorization code received" message; that is expected.
 - Consent page errors (v1.13.4), all fixed strings that never echo the response or a URL:
   - 403 (Origin / Sec-Fetch-Site refused): "Your browser blocked this request. Try again in the same tab, or contact support@mayutic.com."
   - fetch rejected: "Couldn't reach Ration. Check your connection and try again, or contact support@mayutic.com."
@@ -57,6 +58,7 @@
 - `cache=stale`: the publisher's server timed out, was unreachable, or answered 5xx or 429. Ration serves the last good document (at most 7 days old) and retries after the 60 s negative cache. Nothing to do unless it persists.
 - 404, 410, or a fetched document that fails validation (`invalid_json`, `client_id_mismatch`, `redirect_uri_denied`, `invalid_metadata`): the cached copy is deleted and sign-in is refused with `invalid_client` for at least 60 s. The publisher has to fix or restore the document.
 - Any other failure (other 4xx, `redirect`, `content_type`, `too_large`): refused without a stale copy; the cached copy is kept but not served.
+- `reason=rate_limited_ip` / `rate_limited_host` (429 `temporarily_unavailable`): the per-IP limit (20/min) is checked first and the per-host bucket (30/min) is charged only after it passes (v1.13.5). A host-limit hit therefore means many different IPs, not one noisy client.
 
 ## Never log
 

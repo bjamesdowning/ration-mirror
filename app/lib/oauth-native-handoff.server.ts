@@ -86,6 +86,16 @@ export function shouldUseClientCallbackHandoff(url: string): boolean {
 	);
 }
 
+function isCodeOrAccessDenied(
+	classification: ReturnType<typeof classifyOAuthClientRedirect>,
+): boolean {
+	return (
+		classification.kind === "code" ||
+		(classification.kind === "error" &&
+			classification.error === "access_denied")
+	);
+}
+
 export function validateClientCallbackHandoffTarget(
 	target: string | null,
 ): string | null {
@@ -95,7 +105,9 @@ export function validateClientCallbackHandoffTarget(
 	if (!getSafeAuthRedirectUrl({ redirect: true, url: target })) {
 		return null;
 	}
-	if (classifyOAuthClientRedirect(target).kind !== "code") {
+	// An authorization code, or the RFC 6749 §4.1.2.1 Deny response
+	// (error=access_denied) that Better Auth builds for the same callback.
+	if (!isCodeOrAccessDenied(classifyOAuthClientRedirect(target))) {
 		return null;
 	}
 	return target;

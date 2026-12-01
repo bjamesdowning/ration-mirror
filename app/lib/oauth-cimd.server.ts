@@ -465,7 +465,8 @@ function cimdError(reason: CimdFailureReason): APIError {
  * that times out, hits a network error, a 5xx or a 429 serves a cached
  * document up to 7 days old (with a warning). A 404, a 410 or a document
  * that fails validation deletes the cached copy and is refused. Failures are
- * cached for 60 s.
+ * cached for 60 s. On a cache miss the per-IP limit is checked before the
+ * per-host bucket is charged.
  */
 export async function lookupCimdDocument(
 	deps: CimdDiscoveryDeps,
@@ -527,6 +528,14 @@ export async function lookupCimdDocument(
 		throw cimdError(failure.reason);
 	}
 
+	// Per-IP first: the host bucket is charged only for a request whose IP is
+	// within its limit, so one IP spraying fake paths on a real publisher's
+	// host (claude.ai, vscode.dev) cannot use up that host's quota.
+	const ipLimit = await checkRateLimit(deps.kv, "oauth_cimd_ip", clientIp);
+	if (!ipLimit.allowed) {
+		logLine("refused", { reason: "rate_limited_ip" });
+		throw cimdError("rate_limited_ip");
+	}
 	const hostLimit = await checkRateLimit(
 		deps.kv,
 		"oauth_cimd_host",
@@ -535,11 +544,6 @@ export async function lookupCimdDocument(
 	if (!hostLimit.allowed) {
 		logLine("refused", { reason: "rate_limited_host" });
 		throw cimdError("rate_limited_host");
-	}
-	const ipLimit = await checkRateLimit(deps.kv, "oauth_cimd_ip", clientIp);
-	if (!ipLimit.allowed) {
-		logLine("refused", { reason: "rate_limited_ip" });
-		throw cimdError("rate_limited_ip");
 	}
 
 	try {

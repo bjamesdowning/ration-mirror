@@ -332,23 +332,62 @@ describe("consent submit endpoint", () => {
 		expect(invokeOAuth2Consent).not.toHaveBeenCalled();
 	});
 
-	it("returns JSON errors without a target for Deny and for no session", async () => {
+	it.each([
+		["an https callback", CALLBACKS.claude, (u: string, e: string) => u === e],
+		[
+			"a native callback (via /oauth/return)",
+			CALLBACKS.cursor,
+			(u: string) => u.startsWith("/oauth/return?to="),
+		],
+		[
+			"a loopback callback (via /oauth/return)",
+			CALLBACKS.loopback,
+			(u: string) => u.startsWith("/oauth/return?to="),
+		],
+	])(
+		"Deny returns the client's callback with error=access_denied and state for %s",
+		async (_label, uri, check) => {
+			const denied = `${uri}?error=access_denied&error_description=${encodeURIComponent("The user denied the request")}&state=${STATE}`;
+			invokeOAuth2Consent.mockResolvedValue({ redirect: true, url: denied });
+			const response = await submitAction({
+				request: consentRequest(consentForm(uri, {}, "false")),
+				context,
+			});
+			expect(response.status).toBe(200);
+			const body = (await response.json()) as {
+				ok: boolean;
+				redirectTo: string;
+			};
+			expect(body.ok).toBe(true);
+			expect(check(body.redirectTo, denied)).toBe(true);
+			const [, , sent] = invokeOAuth2Consent.mock.calls[0];
+			expect(sent).toMatchObject({ accept: false });
+			expect(markOAuthClientConsented).not.toHaveBeenCalled();
+			if (body.redirectTo.startsWith("/oauth/return?to=")) {
+				const target = decodeNativeCallbackTarget(
+					new URL(body.redirectTo, ORIGIN).searchParams.get("to") ?? "",
+				);
+				expect(validateClientCallbackHandoffTarget(target)).toBe(denied);
+			}
+		},
+	);
+
+	it("Deny without an access_denied redirect from Better Auth is an error with no target", async () => {
 		invokeOAuth2Consent.mockResolvedValue({
 			redirect: true,
-			url: `${CALLBACKS.claude}?error=access_denied&state=${STATE}`,
+			url: `${CALLBACKS.claude}?code=${CODE}&state=${STATE}`,
 		});
-		const deny = await submitAction({
+		const response = await submitAction({
 			request: consentRequest(consentForm(CALLBACKS.claude, {}, "false")),
 			context,
 		});
-		expect(deny.status).toBe(400);
-		const denyBody = await deny.json();
-		expect(denyBody).toMatchObject({
-			ok: false,
-			errorCode: "consent_rejected",
-		});
-		expect(denyBody).not.toHaveProperty("redirectTo");
+		expect(response.status).toBe(400);
+		const body = await response.json();
+		expect(body).toMatchObject({ ok: false, errorCode: "consent_rejected" });
+		expect(body).not.toHaveProperty("redirectTo");
+	});
 
+	it("returns a JSON error without a target when there is no session", async () => {
 		const saved = session.current;
 		session.current = null;
 		try {
@@ -357,10 +396,9 @@ describe("consent submit endpoint", () => {
 				context,
 			});
 			expect(anon.status).toBe(400);
-			expect(await anon.json()).toMatchObject({
-				ok: false,
-				errorCode: "flow_invalid",
-			});
+			const body = await anon.json();
+			expect(body).toMatchObject({ ok: false, errorCode: "flow_invalid" });
+			expect(body).not.toHaveProperty("redirectTo");
 		} finally {
 			session.current = saved;
 		}

@@ -190,6 +190,19 @@ describe("consent page submit errors", () => {
 		},
 	);
 
+	it("Deny navigates to the client's access_denied callback with no alert", async () => {
+		const denied = `${CALLBACK}?error=access_denied&state=s`;
+		const { error, navigate } = await submitWith(
+			fetchReturning(() =>
+				sameOrigin(Response.json({ ok: true, redirectTo: denied })),
+			),
+		);
+		expect(error).toBeNull();
+		expect(navigate).toHaveBeenCalledTimes(1);
+		expect(navigate).toHaveBeenCalledWith(denied);
+		expect(alertText(renderView(error))).toBeNull();
+	});
+
 	it("navigates once on success and shows no alert", async () => {
 		const { error, navigate } = await submitWith(
 			fetchReturning(() =>

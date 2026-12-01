@@ -63,6 +63,7 @@ export default [
 	route("auth/mobile-callback/open", "routes/auth.mobile-callback.open.tsx"),
 	route("oauth/sign-in", "routes/oauth.sign-in.tsx"),
 	route("oauth/consent", "routes/oauth.consent.tsx"),
+	route("oauth/consent/submit", "routes/oauth.consent.submit.ts"),
 	route("oauth/select-org", "routes/oauth.select-org.tsx"),
 	route("oauth/return", "routes/oauth.return.tsx"),
 	route("oauth/error", "routes/oauth.error.tsx"),

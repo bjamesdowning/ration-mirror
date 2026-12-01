@@ -10,7 +10,7 @@ Ration is AI-agent-ready out of the box. No API key required for Cursor, Claude 
 2. When prompted, sign in to Ration in your browser.
 3. Select the **household** (organization) this agent may access.
 4. Review and **approve** permissions: **read** is pre-selected; optionally enable write scopes (`mcp:inventory:write`, `mcp:galley:write`, etc.).
-5. Manage or revoke the grant anytime in **Hub → Settings → Connected Agents**.
+5. Manage or revoke the grant anytime in **Hub → Settings → Developer → MCP**.
 
 ### Cursor
 
@@ -35,7 +35,7 @@ Since v1.13.4 Ration also accepts clients that identify themselves with an https
 | Wrong pantry data | Revoke and reconnect; pick the correct household at selection |
 | Client reconnect loop | Client must support OAuth 2.1 / protected-resource discovery; restart connection from client (not an old browser tab) |
 | **Unable to complete authorization** after household pick | Usually a stale OAuth tab or pre-1.6.10 consent loop — revoke grant, remove MCP server, reconnect in one fresh tab |
-| Consent screen says **Unverified app** | Expected for AI clients that register themselves (Cursor, Claude, Warp, CLIs). Approve only if you started the connection from that client and the "sent to" host matches it. Clients that publish a client metadata document (for example VS Code and Claude Code) show **Published by `<host>`** instead. |
+| Consent screen says **Unverified app** | Expected for AI clients that register themselves (Cursor, Claude Desktop, Gemini CLI, Warp, CLIs). Approve only if you started the connection from that client and the "sent to" host matches it. Clients that publish a client metadata document (for example VS Code and Claude Code) show **Published by `<host>`** instead. |
 | Consent screen says **Published by `<host>`** | Since v1.13.4 the client identified itself with a metadata document on that website, for example `vscode.dev` or `claude.ai`. Approve only if the host is the real website of the app you are connecting. If the screen also warns that the app sends you to a **different website**, approve only if you trust that site. |
 | Browser shows **Connection stopped** | The client asked to return to an address it never registered. Remove the MCP server in the client and add the URL again. If it keeps happening, email support@mayutic.com with the host shown. |
 | Client registration fails with `invalid_redirect_uri` | The `error_description` says which rule failed. Since v1.13.3, new registrations refuse `javascript:`, `data:`, `file:` and other script or browser-internal schemes, plain `http` outside `localhost`/`127.0.0.1`/`[::1]`, and fragments. Any app scheme (`cursor:`, `warp:`, `goose:` ...) is accepted when it has a path, for example `goose://oauth/callback`. Existing connections are not affected. New Cursor and Warp registrations, refused since about 18 Oct 2026, work again from v1.13.3. |
@@ -147,6 +147,6 @@ MCP **prompts**: `parse_receipt`, `plan_week`
 
 ## Rotation
 
-**OAuth:** Revoke the grant in Connected Agents and reconnect.
+**OAuth:** Revoke the grant in **Hub → Settings → Developer → MCP** and reconnect.
 
 **API keys:** Create a new key, update the client, delete the old key in Settings.

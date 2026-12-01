@@ -90,7 +90,7 @@ Ration's public server card lists 59 tools across six groups: inventory, Meals, 
 
 Ration's [MCP tools reference](/help/32-mcp-tools-reference) has the full list.
 
-Safety is built into the tools. Each permission is a separate scope, such as read, Cargo write or Supply write. Destructive tools, like deleting a Meal, removing a Cargo item or committing a weekly plan, refuse to run without an explicit `confirm: true`. They're also flagged as destructive, so assistants that support MCP tool hints can ask you first. Bulk imports use a preview step before anything is written. You can revoke access at any time in Hub → Settings → Connected Agents.
+Safety is built into the tools. Each permission is a separate scope, such as read, Cargo write or Supply write. Destructive tools, like deleting a Meal, removing a Cargo item or committing a weekly plan, refuse to run without an explicit `confirm: true`. They're also flagged as destructive, so assistants that support MCP tool hints can ask you first. Bulk imports use a preview step before anything is written. You can revoke access at any time in Hub → Settings → Developer → MCP.
 
 **Pros**
 

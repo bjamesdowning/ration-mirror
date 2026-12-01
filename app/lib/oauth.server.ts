@@ -7,6 +7,7 @@ import {
 	RATION_ORG_CLAIM,
 	resolveAuthorizationServerUrl,
 } from "./oauth.constants";
+import { markOAuthClientConsented } from "./oauth-client-prune.server";
 import { hasOAuthOrgSelectedCookie } from "./oauth-cookies.server";
 import { normalizeOAuthScopes } from "./oauth-scopes";
 import { chunkedQuery } from "./query-utils.server";
@@ -171,6 +172,9 @@ export async function revokeConnectedAgentGrant(
 	if (!consent) return false;
 
 	const now = new Date();
+	// Deleting the consent row erases the main evidence that this client was
+	// ever approved; stamp the client first so the #36 prune keeps it.
+	await markOAuthClientConsented(env.DB, consent.clientId, now);
 	const refreshTokenFilters = [
 		eq(schema.oauthRefreshToken.userId, userId),
 		eq(schema.oauthRefreshToken.clientId, consent.clientId),

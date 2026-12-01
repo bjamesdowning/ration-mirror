@@ -9,6 +9,7 @@ import {
 	purgeExpiredNutritionIntake,
 	purgeExpiredNutritionRecomputeJobs,
 } from "~/lib/nutrition/persist.server";
+import { pruneUnconsentedOAuthClients } from "~/lib/oauth-client-prune.server";
 import { retryFailedPurgeJobs } from "~/lib/purge-retry-cron.server";
 
 export const CRON_EXPIRED_ROW_DELETE_BATCH = 500;
@@ -125,16 +126,29 @@ export async function purgeExpiredSupplyOperations(
 	}
 }
 
-/** Session + queue + nutrition retention, then GDPR purge retry — one D1 writer at a time. */
+/** Session + queue + OAuth client + nutrition retention, then GDPR purge retry — one D1 writer at a time. */
 export async function runDailyD1HygieneThenPurgeRetry(
 	env: Cloudflare.Env,
 ): Promise<void> {
 	await purgeExpiredSessions(env);
 	await purgeExpiredQueueJobs(env);
 	await purgeExpiredSupplyOperations(env);
+	await pruneOAuthClients(env);
 	await repairLegacyFuelDates(env);
 	await purgeExpiredNutritionRetention(env);
 	await retryFailedPurgeJobs(env);
+}
+
+/** Never-consented OAuth clients (#36). Logs its own count line. */
+async function pruneOAuthClients(env: Cloudflare.Env): Promise<void> {
+	try {
+		await pruneUnconsentedOAuthClients(env.DB);
+	} catch (err) {
+		log.error("[CRON] OAuth client prune failed", err, {
+			event: "cron_purge_failed",
+			code: "oauth_client_prune_failed",
+		});
+	}
 }
 
 async function repairLegacyFuelDates(env: Cloudflare.Env): Promise<void> {

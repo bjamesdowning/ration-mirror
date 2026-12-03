@@ -49,6 +49,13 @@ final class CargoViewModel {
     #endif
     private static let remoteSearchMinLength = 2
 
+    #if DEBUG
+    /// Test hook: waits for the current debounced search task to finish.
+    func waitForSearchForTesting() async {
+        await searchTask?.value
+    }
+    #endif
+
     func cancelLoads() {
         searchTask?.cancel()
         searchTask = nil

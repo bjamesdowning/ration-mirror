@@ -8,7 +8,7 @@ enum SharedImportHandoff {
     static let pendingAutoStartKey = "pendingImportAutoStart"
     static let pendingUserTextKey = "pendingImportUserText"
     /// Same 24-hour window as ShareImportCopy.savedForLater.
-    private static let maxAgeSeconds: TimeInterval = 24 * 60 * 60
+    static let maxAgeSeconds: TimeInterval = 24 * 60 * 60
 
     struct PendingImport: Equatable, Sendable {
         let url: String

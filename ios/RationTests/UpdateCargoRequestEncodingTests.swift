@@ -54,6 +54,7 @@ final class UpdateCargoRequestEncodingTests: XCTestCase {
         XCTAssertTrue(json.contains("\"energyKcal\":200"))
         XCTAssertTrue(json.contains("\"carbG\":20"))
         XCTAssertTrue(json.contains("\"fiberG\":null"))
-        XCTAssertTrue(json.contains("\"per100g\":null"))
+        // #34: a blank item is edited per 100 g, so there is no portion block.
+        XCTAssertTrue(json.contains("\"perServing\":null"))
     }
 }

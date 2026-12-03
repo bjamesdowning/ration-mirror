@@ -318,6 +318,22 @@ struct NutrientValues: Codable, Sendable, Equatable, Hashable {
         energyKcal != nil || proteinG != nil || fatG != nil || carbG != nil
     }
 
+    /// Per-100 g values scaled to a portion of `grams` (web `scaleNutrientsPer100g`).
+    func scaledToPortion(grams: Double) -> NutrientValues {
+        let factor = grams / 100
+        return NutrientValues(
+            energyKcal: energyKcal.map { $0 * factor },
+            proteinG: proteinG.map { $0 * factor },
+            fatG: fatG.map { $0 * factor },
+            carbG: carbG.map { $0 * factor },
+            fiberG: fiberG.map { $0 * factor },
+            sugarG: sugarG.map { $0 * factor },
+            satFatG: satFatG.map { $0 * factor },
+            sodiumMg: sodiumMg.map { $0 * factor },
+            saltG: saltG.map { $0 * factor }
+        )
+    }
+
     init(
         energyKcal: Double? = nil,
         proteinG: Double? = nil,
@@ -407,6 +423,26 @@ struct NutrientValues: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+/// Which block the Cargo nutrition editor edits (#34). Create and edit use the same rule.
+enum NutritionEditBasis: Equatable, Sendable {
+    /// `per100g`: label values per 100 g, or per 100 ml for volume stock.
+    case per100g
+    /// `perServing` only: the item has a portion and no per-100 g values.
+    case portion
+
+    /// Block label for the editor and Cargo detail. Volume units read "Per 100 ml";
+    /// the values are still stored as `per100g` (the server converts volume at density).
+    func label(unit: String?) -> String {
+        switch self {
+        case .per100g:
+            if let unit, RationUnits.group(for: unit.lowercased()) == .volume { return "Per 100 ml" }
+            return "Per 100 g"
+        case .portion:
+            return "Per serving"
+        }
+    }
+}
+
 /// Cargo item nutrition JSON (`cargo.nutrition`).
 struct NutritionSnapshot: Codable, Sendable, Equatable, Hashable {
     var source: String?
@@ -447,10 +483,25 @@ struct NutritionSnapshot: Codable, Sendable, Equatable, Hashable {
         return "Nutrition"
     }
 
+    /// Section title that names the basis for this item's unit ("Per 100 ml" for volume stock).
+    func nutritionSectionTitle(unit: String?) -> String {
+        guard basisLabel != nil else { return "Nutrition" }
+        return "Nutrition · \(editBasis.label(unit: unit))"
+    }
+
     var displayNutrients: NutrientValues? {
         if let per100g, per100g.hasAnyMacro { return per100g }
         if let perServing, perServing.hasAnyMacro { return perServing }
         return per100g ?? perServing
+    }
+
+    /// The block the Cargo nutrition editor shows and edits. Matches `displayNutrients`:
+    /// per-100 g whenever the item has per-100 g values or nothing yet; the portion block
+    /// only when the item has a portion and no per-100 g values.
+    var editBasis: NutritionEditBasis {
+        if let per100g, per100g.hasAnyMacro { return .per100g }
+        if let perServing, perServing.hasAnyMacro { return .portion }
+        return .per100g
     }
 
     var provenanceLabel: String {
@@ -463,41 +514,98 @@ struct NutritionSnapshot: Codable, Sendable, Equatable, Hashable {
     }
 
     /// Empty override shell used when the user starts typing macros from a blank state.
+    /// A blank item is edited per 100 g (or 100 ml), the same basis as an item with
+    /// USDA or label values (#34).
     static func blankUserOverride() -> NutritionSnapshot {
         NutritionSnapshot(
             source: "user_override",
             confidence: 1,
             verified: true,
-            per100g: nil,
-            perServing: .empty(),
+            per100g: .empty(),
+            perServing: nil,
             fdcId: nil,
             description: nil
         )
     }
 
     /// Apply editable macros; always marks provenance as user_override + verified (web parity).
+    ///
+    /// Edits apply to `editBasis`, the block the editor shows:
+    /// - `.per100g`: the typed values are per-100 g values. `per100g` is kept and patched,
+    ///   untouched fields keep their per-100 g values, and a household portion (`perServing`
+    ///   whose macros agree on one gram weight) keeps its grams and follows the new density.
+    ///   A portion that doesn't agree is dropped; the server rebuilds package totals.
+    /// - `.portion`: the item has no per-100 g values, so the portion block is edited as before.
+    ///
+    /// Mirrors web `applyUserOverrideToSnapshot` (`app/lib/nutrition/panel-helpers.ts`).
     func applyingMacros(
         energyKcal: Double? = nil,
         proteinG: Double? = nil,
         fatG: Double? = nil,
         carbG: Double? = nil
     ) -> NutritionSnapshot {
-        var base = perServing ?? per100g ?? .empty()
-        if let energyKcal { base.energyKcal = energyKcal }
-        if let proteinG { base.proteinG = proteinG }
-        if let fatG { base.fatG = fatG }
-        if let carbG { base.carbG = carbG }
-        return NutritionSnapshot(
-            source: "user_override",
-            confidence: 1,
-            verified: true,
-            per100g: nil,
-            perServing: base,
-            fdcId: fdcId,
-            description: description
-        )
+        func patched(_ block: NutrientValues) -> NutrientValues {
+            var next = block
+            if let energyKcal { next.energyKcal = energyKcal }
+            if let proteinG { next.proteinG = proteinG }
+            if let fatG { next.fatG = fatG }
+            if let carbG { next.carbG = carbG }
+            return next
+        }
+
+        switch editBasis {
+        case .per100g:
+            let density = patched(per100g ?? .empty())
+            let portionGrams = Self.agreedPortionGrams(per100g: per100g, perServing: perServing)
+            return NutritionSnapshot(
+                source: "user_override",
+                confidence: 1,
+                verified: true,
+                per100g: density,
+                perServing: portionGrams.map { density.scaledToPortion(grams: $0) },
+                fdcId: fdcId,
+                description: description
+            )
+        case .portion:
+            return NutritionSnapshot(
+                source: "user_override",
+                confidence: 1,
+                verified: true,
+                per100g: nil,
+                perServing: patched(perServing ?? .empty()),
+                fdcId: fdcId,
+                description: description
+            )
+        }
     }
 
+    /// Grams of the household portion when every core macro present on both blocks implies
+    /// the same weight (web `agreedGramsPerCountUnit`). Nil when there is no portion, the
+    /// blocks disagree, or a positive portion sits beside a zero density.
+    static func agreedPortionGrams(per100g: NutrientValues?, perServing: NutrientValues?) -> Double? {
+        guard let per100g, let perServing else { return nil }
+        let pairs: [(Double?, Double?)] = [
+            (per100g.energyKcal, perServing.energyKcal),
+            (per100g.proteinG, perServing.proteinG),
+            (per100g.carbG, perServing.carbG),
+            (per100g.fatG, perServing.fatG),
+        ]
+        var grams: Double?
+        for (density, portion) in pairs {
+            guard let density, let portion, density.isFinite, portion.isFinite else { continue }
+            if density == 0, portion == 0 { continue }
+            guard density > 0, portion > 0 else { return nil }
+            let implied = (portion / density) * 100
+            guard implied.isFinite, implied > 0 else { return nil }
+            guard let reference = grams else {
+                grams = implied
+                continue
+            }
+            let tolerance = max(0.5, abs(reference) * 0.01)
+            if abs(reference - implied) > tolerance { return nil }
+        }
+        return grams
+    }
     /// Encode nulls for cleared density fields so cargo override Zod accepts the payload.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

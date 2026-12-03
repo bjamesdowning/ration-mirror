@@ -2,6 +2,10 @@ import SwiftUI
 
 /// Editable cargo macros (kcal / protein / carbs / fat) — mirrors web `NutritionPanel` edit mode.
 ///
+/// The header names the block being edited (`NutritionSnapshot.editBasis`): "Per 100 g" or
+/// "Per 100 ml" for per-100 g values, "Per serving" only for an item that has a portion and
+/// no per-100 g values. Create and edit use the same basis (#34).
+///
 /// Does **not** promote USDA/AI snapshots to `user_override` unless the user actually
 /// changes a macro field (web `nutritionEdited` parity). Programmatic `syncFromModel`
 /// fills are ignored via format round-trip equality.
@@ -10,6 +14,8 @@ struct NutritionEditorSection: View {
     /// Set to `true` only when the user edits a macro field. Parents must omit nutrition
     /// on save when this remains `false` so qty/unit changes can density-scale server-side.
     @Binding var nutritionEdited: Bool
+    /// Cargo unit, so volume stock reads "Per 100 ml". Nil falls back to "Per 100 g".
+    var unit: String? = nil
 
     @State private var energyText = ""
     @State private var proteinText = ""
@@ -35,15 +41,32 @@ struct NutritionEditorSection: View {
             macroField("Carbs (g)", text: $carbsText, field: .carbs)
             macroField("Fat (g)", text: $fatText, field: .fat)
         } header: {
-            Text("Nutrition")
+            Text("Nutrition · \(basisLabel)")
         } footer: {
-            Text("USDA matches and AI estimates are labelled. Editing saves your override for this package.")
+            Text(footerText)
         }
         .onAppear(perform: syncFromModel)
         .onChange(of: nutrition) { _, _ in
             // Only re-sync when focus is outside editor fields (e.g. resolve filled snapshot).
             guard focusedField == nil else { return }
             syncFromModel()
+        }
+    }
+
+    private var editBasis: NutritionEditBasis {
+        (nutrition ?? .blankUserOverride()).editBasis
+    }
+
+    private var basisLabel: String {
+        editBasis.label(unit: unit)
+    }
+
+    private var footerText: String {
+        switch editBasis {
+        case .per100g:
+            return "Enter the values \(basisLabel.lowercased()), as on the label. USDA matches and AI estimates are labelled. Editing saves your override for this item."
+        case .portion:
+            return "This item has no per-100 g values, so you are editing one serving. USDA matches and AI estimates are labelled. Editing saves your override for this item."
         }
     }
 

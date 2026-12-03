@@ -569,7 +569,12 @@ struct MainTabView: View {
                 return false
             },
             onStop: { await env.ask.model.stop() },
-            onExhaustedTap: { showingCopilotPaywall = true }
+            onExhaustedTap: { showingCopilotPaywall = true },
+            canCommitOnTap: {
+                env.session.activeOrganizationId != nil
+                    && env.session.hasAIConsent
+                    && env.ask.model.canCommitSendLocally
+            }
         )
     }
 

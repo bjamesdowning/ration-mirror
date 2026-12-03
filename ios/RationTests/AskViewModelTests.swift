@@ -1169,6 +1169,97 @@ final class AskViewModelTests: XCTestCase {
         XCTAssertEqual(model.state, .idle)
     }
 
+    // MARK: - Commit on tap (#40)
+
+    func testSendAddsUserBubbleAndThinkingBeforeTheSocketConnects() async {
+        let socket = StreamingTestAskSocketClient()
+        let model = AskViewModel(socket: socket)
+        var messagesAtConnect: [String] = []
+        var displayAtConnect: CopilotActivityDisplay = .hidden
+        socket.onConnect = { [weak model] in
+            messagesAtConnect = model?.messages.map(\.content) ?? []
+            displayAtConnect = model?.activityDisplay ?? .hidden
+        }
+        let auth = AuthManager()
+
+        let accepted = await model.send(
+            "What is Ration about?",
+            api: RationAPI(client: APIClient(auth: auth)),
+            auth: auth,
+            organizationId: "org-1",
+            snapshots: SnapshotStore()
+        )
+
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(messagesAtConnect, ["What is Ration about?"])
+        XCTAssertEqual(displayAtConnect, .thinking)
+        XCTAssertEqual(socket.sentMessages.first?.map(\.content), ["What is Ration about?"])
+        XCTAssertEqual(model.messages.map(\.content), ["What is Ration about?"])
+    }
+
+    func testConnectFailureRemovesTheUnsentUserBubble() async {
+        let socket = StreamingTestAskSocketClient()
+        socket.connectError = TestSocketError()
+        let model = AskViewModel(socket: socket)
+        let auth = AuthManager()
+
+        let accepted = await model.send(
+            "Hello",
+            api: RationAPI(client: APIClient(auth: auth)),
+            auth: auth,
+            organizationId: "org-1",
+            snapshots: SnapshotStore()
+        )
+
+        XCTAssertFalse(accepted)
+        XCTAssertTrue(model.messages.isEmpty)
+        XCTAssertTrue(socket.sentMessages.isEmpty)
+        XCTAssertFalse(model.isTurnActive)
+        XCTAssertEqual(model.turnPhase, .idle)
+        guard case .error = model.state else {
+            return XCTFail("A failed connect should show the error")
+        }
+    }
+
+    func testSocketWriteFailureRemovesTheUnsentUserBubble() async {
+        let socket = StreamingTestAskSocketClient()
+        socket.sendError = TestSocketError()
+        let model = AskViewModel(socket: socket)
+        let auth = AuthManager()
+
+        let accepted = await model.send(
+            "Hello",
+            api: RationAPI(client: APIClient(auth: auth)),
+            auth: auth,
+            organizationId: "org-1",
+            snapshots: SnapshotStore()
+        )
+
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(socket.connectCount, 1)
+        XCTAssertTrue(model.messages.isEmpty)
+        XCTAssertFalse(model.isTurnActive)
+    }
+
+    func testCanCommitSendLocallyOnlyWhenSendWouldStart() {
+        let model = AskViewModel()
+        XCTAssertTrue(model.canCommitSendLocally)
+
+        model.state = .sessionLimitReached("Start a new chat.")
+        XCTAssertFalse(model.canCommitSendLocally)
+
+        model.state = .insufficientCredits("Add credits.")
+        XCTAssertFalse(model.canCommitSendLocally)
+
+        model.state = .idle
+        model.isAwaitingApproval = true
+        XCTAssertFalse(model.canCommitSendLocally)
+
+        model.isAwaitingApproval = false
+        model.isTurnActive = true
+        XCTAssertFalse(model.canCommitSendLocally)
+    }
+
     private static func event(
         type: String,
         message: CopilotMessage? = nil,
@@ -1208,11 +1299,16 @@ final class AskViewModelTests: XCTestCase {
     }
 }
 
+private struct TestSocketError: Error {}
+
 @MainActor
 private final class StreamingTestAskSocketClient: AskSocketClient {
     var conversationId = "test-conversation"
     var connectCount = 0
     var sentMessages: [[CopilotMessage]] = []
+    var connectError: Error?
+    var sendError: Error?
+    var onConnect: (() -> Void)?
     private let eventStream: AsyncStream<CopilotStreamEvent>
     private let eventContinuation: AsyncStream<CopilotStreamEvent>.Continuation
 
@@ -1230,9 +1326,12 @@ private final class StreamingTestAskSocketClient: AskSocketClient {
 
     func connect() async throws {
         connectCount += 1
+        onConnect?()
+        if let connectError { throw connectError }
     }
 
     func send(_ messages: [CopilotMessage], modelPreset: String) async throws -> String {
+        if let sendError { throw sendError }
         sentMessages.append(messages)
         return "request-1"
     }

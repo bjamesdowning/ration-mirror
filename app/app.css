@@ -2438,3 +2438,35 @@
   animation: none;
 }
 
+/* Ask Ration: the user bubble just sent (#40). A short fade and a small
+   move up; with reduced motion it only fades. */
+.copilot-bubble-enter {
+  animation: copilot-bubble-enter 0.2s ease-out both;
+}
+
+@keyframes copilot-bubble-enter {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes copilot-bubble-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .copilot-bubble-enter {
+    animation-name: copilot-bubble-fade;
+  }
+}
+

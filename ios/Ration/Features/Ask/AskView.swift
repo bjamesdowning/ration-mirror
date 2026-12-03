@@ -120,6 +120,12 @@ struct AskView: View {
                                 isStreaming: isStreamingBubble(message)
                             )
                             .id(message.id)
+                            .transition(
+                                CopilotMessageEntrance.transition(
+                                    role: message.role,
+                                    reduceMotion: MotionPolicy.prefersReducedMotion
+                                )
+                            )
                         }
 
                         stateCard
@@ -128,6 +134,10 @@ struct AskView: View {
                             .frame(height: 1)
                             .id("copilot-transcript-bottom")
                     }
+                    .animation(
+                        MotionPolicy.shortFade,
+                        value: CopilotMessageEntrance.animationKey(for: model.messages)
+                    )
                     .padding(16)
                     .background {
                         CopilotTranscriptScrollObserver { distance in
@@ -314,17 +324,14 @@ struct AskView: View {
                 guard let organizationId else { return false }
                 followsLatest = true
                 if env.session.hasAIConsent {
-                    let accepted = await ask.sendFromSheet(
+                    // The composer already played the haptic on the tap (#40).
+                    return await ask.sendFromSheet(
                         text,
                         api: env.api,
                         auth: env.auth,
                         organizationId: organizationId,
                         snapshots: env.snapshots
                     )
-                    if accepted {
-                        Haptics.light()
-                    }
-                    return accepted
                 }
                 consent.presentIfNeeded(session: env.session) {
                     Task {
@@ -347,6 +354,11 @@ struct AskView: View {
                 if isCopilotExhausted {
                     showingPaywall = true
                 }
+            },
+            canCommitOnTap: {
+                organizationId != nil
+                    && env.session.hasAIConsent
+                    && model.canCommitSendLocally
             }
         )
     }

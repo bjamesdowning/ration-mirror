@@ -20,6 +20,10 @@ struct CopilotComposerBar: View {
     let onStop: () async -> Void
     let onExhaustedTap: () -> Void
     var placeholderOverride: String? = nil
+    /// True when a tap on Send can commit locally: clear the composer and play the
+    /// haptic before the network. False when AI consent or a billing block is about
+    /// to stop the send, so the draft stays as typed (#40).
+    var canCommitOnTap: () -> Bool = { true }
 
     @State private var hintIndex = 0
     @State private var submissionInFlight = false
@@ -140,10 +144,20 @@ struct CopilotComposerBar: View {
             onDismissKeyboard()
         }
 
+        // Commit the send on the tap (#40): clear the composer and play the haptic
+        // now. AskViewModel.send adds the user bubble before it connects or writes,
+        // and AskCoordinator puts the text back if the send fails before it is on
+        // the wire and the composer is still empty.
+        let committedOnTap = canCommitOnTap()
+        if committedOnTap {
+            draft = ""
+            Haptics.light()
+        }
+
         submissionInFlight = true
         Task {
             let accepted = await onSend(text)
-            if accepted, draft == originalDraft {
+            if accepted, !committedOnTap, draft == originalDraft {
                 draft = ""
             }
             submissionInFlight = false

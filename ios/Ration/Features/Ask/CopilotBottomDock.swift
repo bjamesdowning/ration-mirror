@@ -15,6 +15,7 @@ struct CopilotBottomDock: View {
     let onSend: (String) async -> Bool
     let onStop: () async -> Void
     let onExhaustedTap: () -> Void
+    var canCommitOnTap: () -> Bool = { true }
 
     @FocusState private var isComposerFocused: Bool
     @Namespace private var dockMorph
@@ -85,7 +86,8 @@ struct CopilotBottomDock: View {
             onOpenSheet: onOpenSheet,
             onSend: sendFromDock,
             onStop: onStop,
-            onExhaustedTap: onExhaustedTap
+            onExhaustedTap: onExhaustedTap,
+            canCommitOnTap: canCommitOnTap
         )
         .matchedGeometryEffect(id: "copilotComposer", in: dockMorph)
         .transition(.opacity)

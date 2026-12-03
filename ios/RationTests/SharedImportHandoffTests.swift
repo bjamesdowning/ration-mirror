@@ -32,11 +32,12 @@ final class SharedImportHandoffTests: XCTestCase {
         XCTAssertEqual(pending?.autoStart, false)
     }
 
+    /// Stale means older than the 24-hour share window, not the old 10-minute one.
     func testConsumeIgnoresStalePayload() {
         SharedImportHandoff.writePendingForTesting(
             url: "https://example.com/old",
             autoStart: true,
-            at: Date().timeIntervalSince1970 - 700
+            at: Date().timeIntervalSince1970 - (SharedImportHandoff.maxAgeSeconds + 60)
         )
         XCTAssertNil(SharedImportHandoff.consumePending())
     }

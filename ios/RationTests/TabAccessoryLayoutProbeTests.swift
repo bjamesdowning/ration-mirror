@@ -104,8 +104,29 @@ final class TabAccessoryLayoutProbeTests: XCTestCase {
     }
 }
 
+/// Keeps the marker views and reads their window frames when the test asks.
+/// A frame copied in `updateUIView` goes stale: SwiftUI does not call `updateUIView`
+/// when only the layout moves (the safe area arriving, the measured tab-bar overlap),
+/// so the copy could be from the first pass, before the dock settled.
+@MainActor
 private final class FrameBox {
-    var frames: [String: CGRect] = [:]
+    private var views: [String: WeakView] = [:]
+
+    func track(_ name: String, _ view: UIView) {
+        views[name] = WeakView(view: view)
+    }
+
+    var frames: [String: CGRect] {
+        views.compactMapValues { entry in
+            guard let view = entry.view, let window = view.window else { return nil }
+            window.layoutIfNeeded()
+            return view.convert(view.bounds, to: nil)
+        }
+    }
+
+    private struct WeakView {
+        weak var view: UIView?
+    }
 }
 
 private struct FrameMarker: UIViewRepresentable {
@@ -115,14 +136,11 @@ private struct FrameMarker: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.isUserInteractionEnabled = false
+        box.track(name, view)
         return view
     }
 
-    func updateUIView(_ uiView: UIView, context: Context) {
-        DispatchQueue.main.async {
-            box.frames[name] = uiView.convert(uiView.bounds, to: nil)
-        }
-    }
+    func updateUIView(_ uiView: UIView, context: Context) {}
 }
 
 private struct FocusDockProbe: View {

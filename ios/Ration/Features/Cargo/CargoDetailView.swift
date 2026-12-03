@@ -33,7 +33,7 @@ struct CargoDetailView: View {
                             tagsSection(item.tags)
                         }
                         NutritionDetailSection(
-                            title: item.nutrition?.nutritionSectionTitle ?? "Nutrition",
+                            title: item.nutrition?.nutritionSectionTitle(unit: item.unit) ?? "Nutrition",
                             nutrients: item.nutrition?.displayNutrients,
                             provenance: item.nutrition?.provenanceLabel ?? "Blank",
                             matchedDescription: item.nutrition?.description,

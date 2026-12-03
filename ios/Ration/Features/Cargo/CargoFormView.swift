@@ -116,7 +116,7 @@ struct CargoFormView: View {
                     }
                 }
 
-                NutritionEditorSection(nutrition: $nutrition, nutritionEdited: $nutritionEdited)
+                NutritionEditorSection(nutrition: $nutrition, nutritionEdited: $nutritionEdited, unit: unit)
 
                 if let errorMessage {
                     Section { ErrorBanner(message: errorMessage) }

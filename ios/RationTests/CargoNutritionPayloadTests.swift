@@ -82,13 +82,16 @@ final class CargoNutritionPayloadTests: XCTestCase {
         let json = try XCTUnwrap(String(data: data, encoding: .utf8))
         XCTAssertTrue(json.contains("\"source\":\"user_override\""))
         XCTAssertTrue(json.contains("\"energyKcal\":120"))
-        XCTAssertTrue(json.contains("\"per100g\":null"))
+        // #34: the edit is per 100 g, so per100g is sent, not nulled.
+        XCTAssertFalse(json.contains("\"per100g\":null"))
     }
 
-    func testApplyingMacrosClearsDensity() {
+    func testApplyingMacrosEditsPer100gAndKeepsTheServing() {
         let edited = usdaMilk().applyingMacros(energyKcal: 99)
         XCTAssertEqual(edited.source, "user_override")
-        XCTAssertNil(edited.per100g)
-        XCTAssertEqual(edited.perServing?.energyKcal, 99)
+        XCTAssertEqual(edited.per100g?.energyKcal, 99)
+        XCTAssertEqual(edited.per100g?.proteinG, 3.4)
+        // The 100 g serving keeps its grams and follows the new density.
+        XCTAssertEqual(edited.perServing?.energyKcal ?? 0, 99, accuracy: 0.0001)
     }
 }

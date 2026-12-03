@@ -36,6 +36,8 @@ final class AddFuelKitchenTests: XCTestCase {
         XCTAssertEqual(picker.meals.map(\.name), ["tuna melt", "oatmeal"])
     }
 
+    /// Galley names match anywhere in the name ("pesto" contains "to"),
+    /// so the meal that drops out has to lack the query entirely.
     func testTwoCharacterQueryUsesSearchHitsThenGalley() {
         let picker = AddFuelKitchen.picker(
             query: "to",
@@ -47,10 +49,11 @@ final class AddFuelKitchenTests: XCTestCase {
             ],
             meals: [
                 tagged("m1", "tomato soup"),
-                tagged("m2", "pesto"),
+                tagged("m2", "oatmeal"),
+                tagged("m3", "pesto"),
             ]
         )
-        XCTAssertEqual(picker.groupedNames, ["tomato paste", "mozzarella", "tomato soup"])
+        XCTAssertEqual(picker.groupedNames, ["tomato paste", "mozzarella", "tomato soup", "pesto"])
     }
 
     func testTagKeepsMatchingCargoAndGalley() {

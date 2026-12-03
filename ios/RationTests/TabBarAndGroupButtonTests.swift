@@ -88,7 +88,12 @@ final class TabBarAndGroupButtonTests: XCTestCase {
 
         let controller = waitForTabBar(in: window)
         let coordinator = try XCTUnwrap(controller.delegate as? TabBarReselectObserver.Coordinator)
-        let cargoViewController = try XCTUnwrap(controller.viewControllers?[1])
+        // A SwiftUI TabView on iOS 18+ builds `UITab`s; `viewControllers` can stay nil there,
+        // which is why `waitForTabBar` accepts either. Read the Cargo controller the same way.
+        let cargoViewController = try XCTUnwrap(
+            controller.tabs[safe: 1]?.viewController ?? controller.viewControllers?[safe: 1],
+            "Cargo tab has no view controller (tabs: \(controller.tabs.count), viewControllers: \(controller.viewControllers?.count ?? -1))"
+        )
         XCTAssertTrue(coordinator.tabBarController(controller, shouldSelect: cargoViewController))
         if let cargo = controller.tabs[safe: 1] {
             XCTAssertTrue(coordinator.tabBarController(controller, shouldSelectTab: cargo))

@@ -168,6 +168,13 @@ export class AmountUnitUnavailableError extends Error {
  * True when a meal snapshot can honestly back a private intake row.
  * Rejects unresolved aggregates (coverage 0 / no attributions) that zero-fill
  * energy — those used to soft-log 0 kcal and look like a successful Eat.
+ *
+ * A hand-set Meal override (`source: "user_override"`, written by
+ * `setMealNutritionOverride` for update_meal `nutritionOverride`) has no
+ * Ingredient attributions by design: the person typed the per-serving values,
+ * nothing was zero-filled. It still needs finite energy and coverage in (0, 1].
+ * Recompute keeps an override until it is cleared, so requiring attributions
+ * here made every plate-up of that Meal fail with nutrition_unavailable.
  */
 export function mealSnapshotAllowsIntake(
 	snapshot: MealNutritionSnapshot | null | undefined,
@@ -189,6 +196,7 @@ export function mealSnapshotAllowsIntake(
 	) {
 		return false;
 	}
+	if (snapshot?.source === "user_override") return true;
 	return (
 		Array.isArray(snapshot?.attributions) && snapshot.attributions.length > 0
 	);

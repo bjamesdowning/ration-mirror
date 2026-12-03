@@ -18,6 +18,11 @@ import {
 } from "~/lib/copilot/continuation";
 import type { CopilotModelPreset } from "~/lib/copilot/model-profiles";
 import {
+	draftAfterUnsentCopilotMessage,
+	shouldUndoUnsentCopilotMessage,
+	withoutUnsentCopilotMessage,
+} from "~/lib/copilot/optimistic-send";
+import {
 	backgroundCopilotSession,
 	canResumeCopilotSession,
 	prepareCopilotSendAfterResume,
@@ -216,6 +221,10 @@ export function AskPanel({ isOpen, onClose }: AskPanelProps) {
 	const [showPricingDetails, setShowPricingDetails] = useState(false);
 	const [messages, setMessages] = useState<CopilotMessage[]>([]);
 	const [draft, setDraft] = useState("");
+	/** The bubble that plays the send entrance (#40). */
+	const [enteringMessageId, setEnteringMessageId] = useState<string | null>(
+		null,
+	);
 	const [error, setError] = useState<string | null>(null);
 	const [needsCredits, setNeedsCredits] = useState<string | null>(null);
 	const [limitReached, setLimitReached] = useState<string | null>(null);
@@ -1285,7 +1294,12 @@ export function AskPanel({ isOpen, onClose }: AskPanelProps) {
 		const nextMessages = [...messages, message];
 		const requestId = crypto.randomUUID();
 		transitionTurn({ type: "started", requestId });
-		setTurnPhase("connecting");
+		// Commit the send on the tap (#40): the bubble, an empty composer and the
+		// thinking state come before the token request and the WebSocket open.
+		setMessages(nextMessages);
+		setEnteringMessageId(message.id);
+		setDraft("");
+		setTurnPhase("thinking");
 		setActiveToolName(null);
 		setCompletedToolName(null);
 		setToolDoneLabel(null);
@@ -1295,11 +1309,23 @@ export function AskPanel({ isOpen, onClose }: AskPanelProps) {
 		setNeedsCredits(null);
 		setLimitReached(null);
 		setFollowsLatest(true);
+		// The message never reached the socket: take the bubble back out and
+		// return the text, unless a new draft was typed meanwhile.
+		const undoUnsentMessage = (activeRequestId: string | null) => {
+			if (!shouldUndoUnsentCopilotMessage(activeRequestId, requestId)) return;
+			setMessages((current) => {
+				const next = withoutUnsentCopilotMessage(current, message.id);
+				if (next !== current) persistSession(next);
+				return next;
+			});
+			setDraft((current) => draftAfterUnsentCopilotMessage(current, text));
+		};
 		try {
 			const socket = await connectSocket();
 			const { activeRequestId: currentRequestId, status: currentStatus } =
 				readTurnState();
 			if (currentRequestId !== requestId || currentStatus !== "active") {
+				undoUnsentMessage(currentRequestId);
 				if (socketRef.current === socket) {
 					socketRef.current = null;
 					socket.close();
@@ -1320,12 +1346,12 @@ export function AskPanel({ isOpen, onClose }: AskPanelProps) {
 					},
 				}),
 			);
-			setMessages(nextMessages);
 			persistSession(nextMessages);
-			setDraft("");
 			setTurnPhase("thinking");
 		} catch (e) {
-			if (turnStateRef.current.activeRequestId !== requestId) return;
+			const { activeRequestId } = turnStateRef.current;
+			undoUnsentMessage(activeRequestId);
+			if (activeRequestId !== requestId) return;
 			endTurn();
 			setError(
 				e instanceof Error ? e.message : "Unable to open copilot session.",
@@ -1620,7 +1646,7 @@ export function AskPanel({ isOpen, onClose }: AskPanelProps) {
 											message.role === "user"
 												? "bg-hyper-green text-on-hyper-green"
 												: "bg-ceramic text-carbon border border-platinum/70"
-										}`}
+										}${message.id === enteringMessageId ? " copilot-bubble-enter" : ""}`}
 									>
 										{message.role === "assistant" ? (
 											<span className="inline">

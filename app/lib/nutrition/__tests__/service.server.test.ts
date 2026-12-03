@@ -129,6 +129,67 @@ describe("mealSnapshotAllowsIntake", () => {
 			}),
 		).toBe(false);
 	});
+
+	it("still rejects a computed snapshot with coverage but no attributions", () => {
+		expect(mealSnapshotAllowsIntake({ ...usable, attributions: [] })).toBe(
+			false,
+		);
+	});
+
+	// The shape setMealNutritionOverride stores (update_meal nutritionOverride).
+	const mealOverride: MealNutritionSnapshot = {
+		perServing: {
+			energyKcal: 810,
+			proteinG: 61.87,
+			fatG: 37.41,
+			carbG: 55.64,
+			fiberG: 6.1,
+			sugarG: null,
+			satFatG: null,
+			sodiumMg: null,
+			saltG: null,
+		},
+		coverage: 1,
+		attributions: [],
+		computedAt: "2026-12-03T09:24:05.386Z",
+		recipeMassG: null,
+		source: "user_override",
+	};
+
+	it("allows a hand-set Meal override with no Ingredient attributions", () => {
+		expect(mealSnapshotAllowsIntake(mealOverride)).toBe(true);
+	});
+
+	it("allows a zero-kcal Meal override", () => {
+		expect(
+			mealSnapshotAllowsIntake({
+				...mealOverride,
+				perServing: { ...mealOverride.perServing, energyKcal: 0 },
+			}),
+		).toBe(true);
+	});
+
+	it("rejects a Meal override without finite energy", () => {
+		for (const energyKcal of [null, Number.NaN, Number.POSITIVE_INFINITY]) {
+			expect(
+				mealSnapshotAllowsIntake({
+					...mealOverride,
+					perServing: {
+						...mealOverride.perServing,
+						energyKcal: energyKcal as never,
+					},
+				}),
+			).toBe(false);
+		}
+	});
+
+	it("rejects a Meal override with coverage outside (0, 1]", () => {
+		for (const coverage of [0, -0.5, 1.01, Number.NaN]) {
+			expect(mealSnapshotAllowsIntake({ ...mealOverride, coverage })).toBe(
+				false,
+			);
+		}
+	});
 });
 
 describe("authoritative operation day totals", () => {

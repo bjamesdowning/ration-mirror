@@ -249,6 +249,53 @@ const firstItem = {
 	idempotencyKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 };
 
+/** The shape setMealNutritionOverride stores: typed values, no attributions. */
+const MEAL_OVERRIDE_NUTRITION = JSON.stringify({
+	perServing: {
+		energyKcal: 810,
+		proteinG: 62,
+		fatG: 37.4,
+		carbG: 55.6,
+		fiberG: 6.1,
+		sugarG: null,
+		satFatG: null,
+		sodiumMg: null,
+		saltG: null,
+	},
+	coverage: 1,
+	attributions: [],
+	computedAt: "2026-12-03T09:24:05.386Z",
+	recipeMassG: null,
+	source: "user_override",
+});
+
+/** An unresolved aggregate: zero-filled energy, no coverage, no attributions. */
+const UNRESOLVED_NUTRITION = JSON.stringify({
+	perServing: {
+		energyKcal: 0,
+		proteinG: 0,
+		fatG: 0,
+		carbG: 0,
+		fiberG: 0,
+		sugarG: 0,
+		satFatG: 0,
+		sodiumMg: 0,
+		saltG: 0,
+	},
+	coverage: 0,
+	attributions: [],
+	computedAt: "2026-12-03T09:24:05.386Z",
+});
+
+function setMealNutrition(
+	sqlite: ReturnType<typeof setup>["sqlite"],
+	nutrition: string,
+) {
+	sqlite
+		.prepare("update meal set nutrition = ? where id = 'meal-1'")
+		.run(nutrition);
+}
+
 describe("canonical nutrition service with transactional SQLite", () => {
 	it("replays the same operation and rejects operation/item key conflicts", async () => {
 		const { env, sqlite } = setup();
@@ -730,6 +777,100 @@ describe("canonical nutrition service with transactional SQLite", () => {
 			input,
 		);
 		expect(replay).toEqual({ ...first, replayed: true });
+	});
+
+	it("logs a hand-set Meal override that has no Ingredient attributions", async () => {
+		const { env, sqlite } = setup();
+		setMealNutrition(sqlite, MEAL_OVERRIDE_NUTRITION);
+		const result = await logManifestIntakes(env, principal, flags, {
+			operationKey: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			planId: "plan-1",
+			items: [{ ...firstItem, servings: 0.75 }],
+		});
+		const intake = result.items[0]?.intake;
+		expect(intake?.servings).toBe(0.75);
+		expect(intake?.energyKcal).toBe(607.5);
+		expect(intake?.proteinG).toBe(46.5);
+		expect(intake?.coverage).toBe(1);
+		expect(intake?.source).toBe("meal");
+		expect(result.dayTotals[0]?.energyKcal).toBe(607.5);
+	});
+
+	it("edits an existing Fuel entry after its Meal gets a hand-set override", async () => {
+		const { env, sqlite } = setup();
+		const first = await logManifestIntakes(env, principal, flags, {
+			operationKey: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			planId: "plan-1",
+			items: [firstItem],
+		});
+		expect(first.items[0]?.intake.energyKcal).toBe(500);
+		setMealNutrition(sqlite, MEAL_OVERRIDE_NUTRITION);
+		const edit = await logManifestIntakes(env, principal, flags, {
+			operationKey: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+			planId: "plan-1",
+			items: [
+				{
+					...firstItem,
+					servings: 0.75,
+					idempotencyKey: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+				},
+			],
+		});
+		expect(edit.items[0]?.replacedIntakeId).toBe(first.items[0]?.intake.id);
+		expect(edit.items[0]?.intake.energyKcal).toBe(607.5);
+		expect(edit.dayTotals[0]?.energyKcal).toBe(607.5);
+		const active = sqlite
+			.prepare(
+				"select id, energy_kcal energyKcal from nutrition_intake where voided_at is null",
+			)
+			.all() as Array<{ id: string; energyKcal: number }>;
+		expect(active).toEqual([
+			{ id: edit.items[0]?.intake.id, energyKcal: 607.5 },
+		]);
+	});
+
+	it("still refuses an unresolved zero-filled aggregate and writes nothing", async () => {
+		const { env, sqlite } = setup();
+		setMealNutrition(sqlite, UNRESOLVED_NUTRITION);
+		await expect(
+			logManifestIntakes(env, principal, flags, {
+				operationKey: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+				planId: "plan-1",
+				items: [firstItem],
+			}),
+		).rejects.toMatchObject({ code: "nutrition_unavailable" });
+		expect(
+			sqlite.prepare("select count(*) count from nutrition_intake").get() as {
+				count: number;
+			},
+		).toEqual({ count: 0 });
+	});
+
+	it("refuses to edit an existing Fuel entry onto an unresolved aggregate", async () => {
+		const { env, sqlite } = setup();
+		const first = await logManifestIntakes(env, principal, flags, {
+			operationKey: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+			planId: "plan-1",
+			items: [firstItem],
+		});
+		setMealNutrition(sqlite, UNRESOLVED_NUTRITION);
+		await expect(
+			logManifestIntakes(env, principal, flags, {
+				operationKey: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+				planId: "plan-1",
+				items: [
+					{
+						...firstItem,
+						servings: 2,
+						idempotencyKey: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+					},
+				],
+			}),
+		).rejects.toMatchObject({ code: "nutrition_unavailable" });
+		const active = sqlite
+			.prepare("select id from nutrition_intake where voided_at is null")
+			.all() as Array<{ id: string }>;
+		expect(active).toEqual([{ id: first.items[0]?.intake.id }]);
 	});
 
 	it("rejects cross-organization entry access before mutation", async () => {

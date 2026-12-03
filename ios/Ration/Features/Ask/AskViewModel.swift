@@ -180,6 +180,27 @@ final class AskViewModel {
         }
     }
 
+    /// Crew allowance used up and credit use not yet confirmed: `send` stops at
+    /// the allowance card instead of starting a turn.
+    private var requiresAllowanceConsent: Bool {
+        guard let status, !tracksBriefingSession else { return false }
+        return status.tier == "crew_member"
+            && status.freeConversationsRemaining <= 0
+            && !status.autoDeductConsent
+    }
+
+    /// True when `send` would pass its local checks, so the composer may clear on
+    /// the tap (#40). When false, the draft stays and `send` shows its card.
+    var canCommitSendLocally: Bool {
+        guard !blocksComposerForBillingState,
+              !blocksComposerForSessionWarning,
+              !isSubmitting,
+              !isTurnActive,
+              !isAwaitingApproval,
+              !briefingComplete else { return false }
+        return !requiresAllowanceConsent
+    }
+
     func acknowledgeSessionLimitWarning() {
         urgentWarningAcknowledged = true
     }
@@ -340,21 +361,25 @@ final class AskViewModel {
         self.organizationId = organizationId
         self.snapshots = snapshots
 
-        if let status,
-           !tracksBriefingSession,
-           status.tier == "crew_member",
-           status.freeConversationsRemaining <= 0,
-           !status.autoDeductConsent {
+        if requiresAllowanceConsent {
             state = .allowanceExhausted("Your Crew allowance is used. Confirm once to let Copilot use the shared credit balance for future chats.")
             turnPhase = .idle
             return false
         }
+
+        // Commit the send locally before any network work (#40): the user bubble
+        // and the thinking state appear on the tap. Idle expiry already ran above,
+        // so it cannot wipe this bubble. Connect, write and snapshot save follow.
+        clearTransientError()
+        let userMessage = CopilotMessage(role: "user", content: trimmed)
+        messages.append(userMessage)
+        lastActivityAt = Date()
+        turnPhase = .connecting
+        beginTurn()
+        state = .streaming
         let socket = ensureSocket(auth: auth)
 
         do {
-            turnPhase = .connecting
-            beginTurn()
-            state = .streaming
             if !isConnected {
                 observe(socket)
                 try await socket.connect()
@@ -362,12 +387,13 @@ final class AskViewModel {
                 clearTransientError()
             }
             // Re-check after connect: a buffered close error from a reused client
-            // must not leave us "thinking" with isTurnActive == false.
-            guard isTurnActive else { return false }
+            // must not leave us "thinking" with isTurnActive == false. The message
+            // was never written, so take the bubble back out.
+            guard isTurnActive else {
+                removeUnsentUserMessage(userMessage)
+                return false
+            }
             clearTransientError()
-            let userMessage = CopilotMessage(role: "user", content: trimmed)
-            messages.append(userMessage)
-            lastActivityAt = Date()
             turnPhase = .thinking
             activeTool = nil
             completedTool = nil
@@ -377,23 +403,23 @@ final class AskViewModel {
             continuationRequestId = nil
             replayBaselineByRequestId = [:]
             replayTextByRequestId = [:]
-            do {
-                let requestId = try await socket.send(messages, modelPreset: modelPreset)
-                activeRequestId = requestId
-            } catch {
-                if messages.last?.id == userMessage.id {
-                    messages.removeLast()
-                }
-                throw error
-            }
+            let requestId = try await socket.send(messages, modelPreset: modelPreset)
+            activeRequestId = requestId
             await persistSnapshotNow()
             return true
         } catch {
+            // Connect or write failed: the message is not on the wire.
+            removeUnsentUserMessage(userMessage)
             completeTurn(
                 state: .error((error as? APIError)?.errorDescription ?? error.localizedDescription)
             )
             return false
         }
+    }
+
+    /// Drops the optimistic user bubble of a send that never reached the socket.
+    private func removeUnsentUserMessage(_ message: CopilotMessage) {
+        messages.removeAll { $0.id == message.id }
     }
 
     func enableAutoDeduct(api: RationAPI) async {

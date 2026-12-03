@@ -4,11 +4,20 @@ import Observation
 @MainActor
 @Observable
 final class AskCoordinator {
-    let model = AskViewModel()
+    let model: AskViewModel
     private(set) var isSheetPresented = false
     var isOnboardingBriefing = false
     var draft = ""
     private var draftOrganizationId: String?
+
+    init() {
+        self.model = AskViewModel()
+    }
+
+    /// Tests inject a model with a stub socket.
+    init(model: AskViewModel) {
+        self.model = model
+    }
 
     func load(api: RationAPI, auth: AuthManager, organizationId: String, snapshots: SnapshotStore) async {
         scopeDraft(to: organizationId)
@@ -72,7 +81,8 @@ final class AskCoordinator {
             auth: auth,
             organizationId: organizationId,
             snapshots: snapshots,
-            presentsSheet: true
+            presentsSheet: true,
+            syncsDraft: true
         )
     }
 
@@ -89,7 +99,8 @@ final class AskCoordinator {
             auth: auth,
             organizationId: organizationId,
             snapshots: snapshots,
-            presentsSheet: false
+            presentsSheet: false,
+            syncsDraft: true
         )
     }
 
@@ -146,19 +157,31 @@ final class AskCoordinator {
         auth: AuthManager,
         organizationId: String,
         snapshots: SnapshotStore,
-        presentsSheet: Bool
+        presentsSheet: Bool,
+        syncsDraft: Bool = false
     ) async -> Bool {
         guard !scopeDraft(to: organizationId) else { return false }
         if presentsSheet {
             isSheetPresented = true
             await Task.yield()
         }
-        return await model.send(
+        let accepted = await model.send(
             text,
             api: api,
             auth: auth,
             organizationId: organizationId,
             snapshots: snapshots
         )
+        // The composer cleared the draft on the tap (#40). A send that never
+        // reached the socket gives the text back, unless a new draft was typed or
+        // the active organization changed while it was in flight.
+        if syncsDraft, draftOrganizationId == organizationId {
+            draft = CopilotComposerSendPolicy.draftAfterSend(
+                accepted: accepted,
+                currentDraft: draft,
+                sentText: text
+            )
+        }
+        return accepted
     }
 }

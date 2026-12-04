@@ -407,3 +407,201 @@ describe("authenticateMobileSocial", () => {
 		expect(issueMobileTokenPair).toHaveBeenCalled();
 	});
 });
+
+describe("authenticateMobileSocial 401 logging (#41)", () => {
+	const AUTH_FAILED = {
+		code: "authentication_failed",
+		status: 401,
+		message: "Authentication failed",
+	};
+
+	function socialFailureLogs(warn: { mock: { calls: unknown[][] } }) {
+		return warn.mock.calls
+			.map((call) => call[0] as Record<string, unknown>)
+			.filter((payload) => payload.event === "mobile_social_auth_failed");
+	}
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		memberPresent = true;
+		findFirstUser.mockResolvedValue({
+			tosAcceptedAt: new Date("2026-01-01"),
+			name: "Existing User",
+			email: "user@example.com",
+		});
+		findFirstOrg.mockResolvedValue({
+			id: "org-1",
+			slug: "personal-user-1",
+			metadata: { isPersonal: true },
+		});
+		findFirstMember.mockResolvedValue({ id: "m-1" });
+		issueMobileTokenPair.mockResolvedValue({
+			accessToken: "access",
+			refreshToken: "refresh",
+			expiresIn: 900,
+		});
+	});
+
+	it("logs the Better Auth error with emails redacted, response unchanged", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const idToken = googleIdToken("victim@example.com");
+		const providerError = Object.assign(
+			new Error("id token rejected for victim@example.com"),
+			{
+				name: "APIError",
+				status: "UNAUTHORIZED",
+				statusCode: 401,
+				body: {
+					code: "INVALID_TOKEN",
+					message: "id token rejected for victim@example.com",
+				},
+			},
+		);
+		signInSocial.mockRejectedValue(providerError);
+
+		const error = await authenticateMobileSocial(env, {
+			provider: "google",
+			idToken,
+			intent: "signUp",
+			tosAccepted: true,
+		}).catch((e: unknown) => e);
+
+		expect(error).toBeInstanceOf(MobileSocialAuthError);
+		expect(error).toMatchObject(AUTH_FAILED);
+		expect(kvDelete).toHaveBeenCalled();
+
+		const logs = socialFailureLogs(warn);
+		expect(logs).toHaveLength(1);
+		expect(logs[0]).toMatchObject({
+			level: "warn",
+			event: "mobile_social_auth_failed",
+			stage: "sign_in_social_error",
+			provider: "google",
+			intent: "signUp",
+			email: "v***m@example.com",
+			errorName: "APIError",
+			errorCode: "INVALID_TOKEN",
+			errorStatus: 401,
+			errorMessage: "id token rejected for v***m@example.com",
+		});
+		const serialized = JSON.stringify(logs[0]);
+		expect(serialized).not.toContain("victim@example.com");
+		expect(serialized).not.toContain(idToken);
+	});
+
+	it("logs the Workers cross-request promise error on Sign In, still 401", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		signInSocial.mockRejectedValue(
+			new Error(
+				"This promise was created by a request that has since ended, so it can never settle.",
+			),
+		);
+
+		await expect(
+			authenticateMobileSocial(env, {
+				provider: "apple",
+				idToken: googleIdToken("user@example.com"),
+				nonce: "raw-nonce",
+				intent: "signIn",
+			}),
+		).rejects.toMatchObject(AUTH_FAILED);
+
+		const logs = socialFailureLogs(warn);
+		expect(logs).toHaveLength(1);
+		expect(logs[0]).toMatchObject({
+			stage: "sign_in_social_error",
+			provider: "apple",
+			intent: "signIn",
+			email: "u***r@example.com",
+			errorName: "Error",
+			errorMessage:
+				"This promise was created by a request that has since ended, so it can never settle.",
+		});
+		expect(JSON.stringify(logs[0])).not.toContain("raw-nonce");
+	});
+
+	it("logs a redirect / missing-user result before returning 401", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		signInSocial.mockResolvedValue({
+			redirect: true,
+			url: "https://accounts.google.com/o/oauth2/auth",
+		});
+
+		await expect(
+			authenticateMobileSocial(env, {
+				provider: "google",
+				idToken: googleIdToken("new@example.com"),
+				intent: "signUp",
+				tosAccepted: true,
+			}),
+		).rejects.toMatchObject(AUTH_FAILED);
+
+		const logs = socialFailureLogs(warn);
+		expect(logs).toHaveLength(1);
+		expect(logs[0]).toMatchObject({
+			stage: "sign_in_social_no_user",
+			provider: "google",
+			intent: "signUp",
+			email: "n***w@example.com",
+			hasRedirect: true,
+			hasUser: false,
+		});
+		expect(kvDelete).toHaveBeenCalled();
+		expect(issueMobileTokenPair).not.toHaveBeenCalled();
+	});
+
+	it("logs a user without an id before returning 401", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		signInSocial.mockResolvedValue({ user: {} });
+
+		await expect(
+			authenticateMobileSocial(env, {
+				provider: "google",
+				idToken: googleIdToken("user@example.com"),
+				intent: "signIn",
+			}),
+		).rejects.toMatchObject(AUTH_FAILED);
+
+		const logs = socialFailureLogs(warn);
+		expect(logs).toHaveLength(1);
+		expect(logs[0]).toMatchObject({
+			stage: "sign_in_social_missing_user_id",
+			provider: "google",
+			intent: "signIn",
+		});
+		expect(issueMobileTokenPair).not.toHaveBeenCalled();
+	});
+
+	it("does not log a 401 failure for success, 404 or 403 outcomes", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		signInSocial.mockResolvedValue({ user: { id: "user-1" } });
+		await authenticateMobileSocial(env, {
+			provider: "google",
+			idToken: googleIdToken("user@example.com"),
+			intent: "signIn",
+		});
+
+		signInSocial.mockRejectedValue({
+			code: "signup_disabled",
+			message: "Signup is disabled",
+		});
+		await expect(
+			authenticateMobileSocial(env, {
+				provider: "google",
+				idToken: googleIdToken("user@example.com"),
+				intent: "signIn",
+			}),
+		).rejects.toMatchObject({ code: "account_not_found", status: 404 });
+		await expect(
+			authenticateMobileSocial(env, {
+				provider: "google",
+				idToken: googleIdToken("new@example.com"),
+				intent: "signUp",
+				tosAccepted: true,
+			}),
+		).rejects.toMatchObject({ code: "signup_disabled", status: 403 });
+
+		expect(socialFailureLogs(warn)).toHaveLength(0);
+	});
+});

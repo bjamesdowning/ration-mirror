@@ -10,7 +10,7 @@ import {
 	userExistsByEmail,
 } from "~/lib/auth-sign-in-guard.server";
 import { isD1ContentionError } from "~/lib/error-handler";
-import { log, redactId } from "~/lib/logging.server";
+import { log, redactEmail, redactId } from "~/lib/logging.server";
 import { repairPersonalOrgMembership } from "~/lib/mobile/personal-org-repair.server";
 import {
 	issueMobileTokenPair,
@@ -240,6 +240,109 @@ function isSignupDisabledError(error: unknown): boolean {
 	);
 }
 
+type SocialAuthFailureStage =
+	| "sign_in_social_error"
+	| "sign_in_social_no_user"
+	| "sign_in_social_missing_user_id";
+
+type SocialAuthLogFields = Record<
+	string,
+	string | number | boolean | undefined
+>;
+
+const LOGGED_ERROR_MESSAGE_MAX = 300;
+const LOGGED_ERROR_STACK_MAX = 1200;
+const EMAIL_IN_TEXT = /[^\s@<>()[\]"',;:]+@[^\s@<>()[\]"',;:]+/g;
+
+function redactEmailsInText(text: string): string {
+	return text.replace(EMAIL_IN_TEXT, (match) => redactEmail(match));
+}
+
+function stringField(value: unknown): string | undefined {
+	return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function capText(text: string, max: number): string {
+	return text.length > max ? `${text.slice(0, max)}...` : text;
+}
+
+/**
+ * Pulls the fields worth logging from a Better Auth / jose / runtime error.
+ * Never includes the ID token, nonce or access token; emails in the message
+ * and stack are masked and both are length-capped.
+ */
+function describeSocialAuthError(error: unknown): SocialAuthLogFields {
+	if (!error || typeof error !== "object") {
+		return {
+			errorName: typeof error,
+			errorMessage:
+				error === undefined || error === null
+					? undefined
+					: capText(
+							redactEmailsInText(String(error)),
+							LOGGED_ERROR_MESSAGE_MAX,
+						),
+		};
+	}
+	const record = error as {
+		name?: unknown;
+		code?: unknown;
+		status?: unknown;
+		statusCode?: unknown;
+		message?: unknown;
+		stack?: unknown;
+		body?: unknown;
+	};
+	const body =
+		record.body !== null && typeof record.body === "object"
+			? (record.body as { code?: unknown; message?: unknown })
+			: undefined;
+	const code = stringField(record.code) ?? stringField(body?.code);
+	const status =
+		typeof record.statusCode === "number"
+			? record.statusCode
+			: typeof record.status === "number"
+				? record.status
+				: stringField(record.status);
+	const message = stringField(record.message) ?? stringField(body?.message);
+	const stack = stringField(record.stack);
+	return {
+		errorName: stringField(record.name),
+		errorCode: code,
+		errorStatus: status,
+		errorMessage:
+			message === undefined
+				? undefined
+				: capText(redactEmailsInText(message), LOGGED_ERROR_MESSAGE_MAX),
+		errorStack:
+			stack === undefined
+				? undefined
+				: capText(redactEmailsInText(stack), LOGGED_ERROR_STACK_MAX),
+	};
+}
+
+/**
+ * Logs why a mobile social exchange is about to return 401
+ * `authentication_failed` (#41). The response itself is unchanged: App Store
+ * 1.3.x drops the error code on 401, so these must not be remapped.
+ */
+function logSocialAuthenticationFailed(
+	stage: SocialAuthFailureStage,
+	input: MobileSocialAuthInput,
+	intent: "signIn" | "signUp",
+	fields: SocialAuthLogFields,
+): void {
+	const tokenEmail = emailFromIdTokenPayload(input.idToken);
+	log.warn("[Auth] Mobile social authentication failed", {
+		event: "mobile_social_auth_failed",
+		stage,
+		provider: input.provider,
+		intent,
+		email: tokenEmail ? redactEmail(tokenEmail) : undefined,
+		...fields,
+	});
+}
+
 /**
  * Verifies a native Google or Apple ID token via Better Auth, ensures org context,
  * and mints the standard mobile JWT + refresh token pair.
@@ -344,6 +447,12 @@ export async function authenticateMobileSocial(
 				"Could not create account. Accept the Terms of Service and try Create Account again.",
 			);
 		}
+		logSocialAuthenticationFailed(
+			"sign_in_social_error",
+			input,
+			intent,
+			describeSocialAuthError(error),
+		);
 		throw new MobileSocialAuthError(
 			"authentication_failed",
 			401,
@@ -352,6 +461,10 @@ export async function authenticateMobileSocial(
 	}
 
 	if (signInResult.redirect || !("user" in signInResult)) {
+		logSocialAuthenticationFailed("sign_in_social_no_user", input, intent, {
+			hasRedirect: Boolean(signInResult.redirect),
+			hasUser: "user" in signInResult,
+		});
 		if (signupEmail) {
 			await clearSignupIntentForEmail(env.RATION_KV, signupEmail);
 		}
@@ -364,6 +477,12 @@ export async function authenticateMobileSocial(
 
 	const user = signInResult.user;
 	if (!user?.id) {
+		logSocialAuthenticationFailed(
+			"sign_in_social_missing_user_id",
+			input,
+			intent,
+			{},
+		);
 		if (signupEmail) {
 			await clearSignupIntentForEmail(env.RATION_KV, signupEmail);
 		}

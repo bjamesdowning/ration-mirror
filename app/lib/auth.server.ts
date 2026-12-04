@@ -56,6 +56,7 @@ import {
 	matchesRegisteredRedirectUri,
 } from "./oauth-loopback-redirect";
 import { findRejectedRegistrationRedirectUri } from "./oauth-registration-redirect";
+import { getOpsScope } from "./ops-context.server";
 import { isUserPurgePending } from "./purge-pending.server";
 import {
 	buildStarterMealStatements,
@@ -345,7 +346,7 @@ export function createAuth(env: Cloudflare.Env): Auth {
 						if (!isDev) {
 							log.error(
 								"[Auth] EMAIL binding missing in production — magic link email not sent",
-								{ hasEmail: !!email },
+								{ event: "magic_link_email_skipped", hasEmail: !!email },
 							);
 						}
 						return;
@@ -362,6 +363,7 @@ export function createAuth(env: Cloudflare.Env): Auth {
 						text,
 					}).catch((err) => {
 						log.error("[Auth] Failed to send magic link email", {
+							event: "magic_link_email_failed",
 							message: err instanceof Error ? err.message : String(err),
 						});
 					});
@@ -482,6 +484,7 @@ export function createAuth(env: Cloudflare.Env): Auth {
 									text,
 								}).catch((err) => {
 									log.error("[Auth] Failed to send welcome email", {
+										event: "welcome_email_failed",
 										message: err instanceof Error ? err.message : String(err),
 										userId: redactId(user.id),
 									});
@@ -508,37 +511,41 @@ export function createAuth(env: Cloudflare.Env): Auth {
 export type Auth = any;
 
 /**
- * Module-level auth instance cache, keyed on BETTER_AUTH_SECRET.
+ * Better Auth instances, one per ops scope (#41).
  *
- * Cloudflare Workers V8 isolates share module-level state across all requests
- * handled within the same isolate lifetime. Constructing a new `betterAuth`
- * instance on every request is wasteful: it re-instantiates the Drizzle adapter,
- * re-registers all plugin hook handlers, and re-builds the internal middleware
- * chain. By caching the instance here, that work is done exactly once.
+ * A Better Auth instance keeps promises made by the request that built it: its
+ * init context, the Drizzle adapter's schema check and the verification
+ * consume locks. On Workers a promise can only settle in the request that
+ * created it. The old module-level cache shared one instance with every
+ * request in the isolate, so if the building request ended while one of those
+ * promises was pending, every later request that awaited it would fail with
+ * "This promise was created by a request that has since ended, so it can
+ * never settle" until the isolate was recycled. That is the error behind the
+ * #41 mobile magic-link 500 (no verification row written); mobile social auth
+ * would swallow the same error into 401 `authentication_failed`.
  *
- * The Map is keyed on BETTER_AUTH_SECRET rather than using a plain singleton
- * variable so that local Wrangler dev (where different env objects may coexist
- * within the same Node.js process) cannot accidentally share an auth instance
- * across environments.
- *
- * Safety: isolates are recycled on every deploy, so there is no risk of a
- * stale-config instance surviving an environment change in production.
+ * `runWithOpsEnv` (workers/app.ts, mcp.ts, copilot.ts) opens one scope per
+ * fetch, queue message and cron run. Calls in the same scope share one
+ * instance; no instance outlives its scope. Within a scope the key is
+ * BETTER_AUTH_SECRET, so two env objects never share an instance. Outside a
+ * scope (unit tests, scripts) every call builds a fresh instance.
  */
-const authCache = new Map<string, Auth>();
+const authByScope = new WeakMap<object, Map<string, Auth>>();
 
-/**
- * Returns a cached Better Auth instance for the given environment.
- * Creates and caches the instance on first call within an isolate lifetime.
- */
+/** Returns the Better Auth instance for the current request scope. */
 export function getAuth(env: Cloudflare.Env): Auth {
-	// Fall back to a dev-mode sentinel key when no secret is configured.
-	// This is safe: if the secret changes, the cache key changes and a fresh
-	// instance is created.
+	const scope = getOpsScope();
+	if (!scope) return createAuth(env);
 	const cacheKey = env.BETTER_AUTH_SECRET ?? "__dev__";
-	const cached = authCache.get(cacheKey);
+	let scoped = authByScope.get(scope);
+	if (!scoped) {
+		scoped = new Map<string, Auth>();
+		authByScope.set(scope, scoped);
+	}
+	const cached = scoped.get(cacheKey);
 	if (cached) return cached;
 	const instance = createAuth(env);
-	authCache.set(cacheKey, instance);
+	scoped.set(cacheKey, instance);
 	return instance;
 }
 

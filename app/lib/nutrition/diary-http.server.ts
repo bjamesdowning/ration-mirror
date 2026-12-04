@@ -43,13 +43,20 @@ import type {
 	NutritionPrincipal,
 } from "./service.server";
 import { resolveHttpOperationKey } from "./service.server";
+import { exportWaterLogs } from "./water.server";
 
 export async function beginDiaryRequest(
 	request: Request,
 	context: AppLoadContext,
 	auth: { groupId: string; userId: string },
 	surface: "web" | "mobile",
-	bucket: "settings_mutation" | "api_export" | "scan" | "barcode_lookup",
+	bucket:
+		| "settings_mutation"
+		| "api_export"
+		| "scan"
+		| "barcode_lookup"
+		| "nutrition_water_write"
+		| "nutrition_summary",
 ) {
 	const env = context.cloudflare.env;
 	const rateLimitResult = await checkRateLimit(
@@ -260,7 +267,11 @@ export async function getDiaryExport(
 	principal: NutritionPrincipal,
 	flags: NutritionFlagContext,
 ) {
-	return exportDiaryFood(env, principal, flags);
+	const body = await exportDiaryFood(env, principal, flags);
+	// Water is part of food tracking. Added only when the person has any, so
+	// an export without water is unchanged.
+	const water = await exportWaterLogs(env.DB, principal.userId);
+	return water.length > 0 ? { ...body, waterLogs: water } : body;
 }
 
 export async function postDiaryQuote(

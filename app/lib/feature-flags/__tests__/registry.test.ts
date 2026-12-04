@@ -51,6 +51,7 @@ describe("FLAG_REGISTRY validation", () => {
 			"nutrition-health-export",
 			"nutrition-photo-log",
 			"nutrition-saved-food",
+			"nutrition-water",
 			"plan-fuel-actions",
 			"share-extension-import",
 			"share-import-kitchen-picker",

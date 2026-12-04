@@ -8,8 +8,11 @@ import { isFeatureEnabled } from "~/lib/feature-flags/flags.server";
 import { chunkArray, chunkedQuery } from "~/lib/query-utils.server";
 import type { UserSettings } from "~/lib/types";
 import { assertActiveNutritionConsent } from "./consent.server";
-import { assertNutritionHealthExport } from "./fast-log-flag.server";
-import { healthExportRulesFor } from "./fuel-capture";
+import {
+	assertNutritionHealthExport,
+	isNutritionWaterEnabled,
+} from "./fast-log-flag.server";
+import { healthExportRulesFor, waterHealthClientAllowed } from "./fuel-capture";
 import { nutritionIntakeRetentionCutoff } from "./goal-effective";
 import {
 	advanceHealthCursor,
@@ -22,9 +25,12 @@ import {
 	type HealthExportRules,
 	type HealthExportStatus,
 	type HealthIntakeRow,
+	type HealthWaterRow,
 	healthExportStatusOf,
 	planHealthExport,
 	planHealthPurge,
+	planWaterHealthExport,
+	planWaterHealthPurge,
 } from "./health-export";
 import type {
 	NutritionFlagContext,
@@ -134,6 +140,60 @@ async function loadRows(
 			),
 		)
 		.orderBy(schema.nutritionIntake.occurredAt)
+		.limit(HEALTH_EXPORT_SINCE_ROW_CAP + 1);
+	const truncated = rows.length > HEALTH_EXPORT_SINCE_ROW_CAP;
+	return {
+		rows: truncated ? rows.slice(0, HEALTH_EXPORT_SINCE_ROW_CAP) : rows,
+		truncated,
+	};
+}
+
+const WATER_COLUMNS = {
+	id: schema.nutritionWaterLog.id,
+	userId: schema.nutritionWaterLog.userId,
+	amountMl: schema.nutritionWaterLog.amountMl,
+	occurredAt: schema.nutritionWaterLog.occurredAt,
+	voidedAt: schema.nutritionWaterLog.voidedAt,
+	healthSyncId: schema.nutritionWaterLog.healthSyncId,
+	healthSyncVersion: schema.nutritionWaterLog.healthSyncVersion,
+};
+
+/**
+ * The person's water logs inside retention, with the same `since` and cap
+ * rules as intake rows. Served by (user_id, created_at) for `since` pulls.
+ */
+async function loadWaterRows(
+	env: Env,
+	principal: NutritionPrincipal,
+	now: Date,
+	since?: Date,
+): Promise<{ rows: HealthWaterRow[]; truncated: boolean }> {
+	const db = drizzle(env.DB, { schema });
+	const cutoff = nutritionIntakeRetentionCutoff(now);
+	const base = and(
+		eq(schema.nutritionWaterLog.userId, principal.userId),
+		gte(schema.nutritionWaterLog.occurredAt, cutoff),
+	);
+	if (!since) {
+		const rows = await db
+			.select(WATER_COLUMNS)
+			.from(schema.nutritionWaterLog)
+			.where(base);
+		return { rows, truncated: false };
+	}
+	const rows = await db
+		.select(WATER_COLUMNS)
+		.from(schema.nutritionWaterLog)
+		.where(
+			and(
+				base,
+				or(
+					gte(schema.nutritionWaterLog.createdAt, since),
+					gte(schema.nutritionWaterLog.voidedAt, since),
+				),
+			),
+		)
+		.orderBy(schema.nutritionWaterLog.occurredAt)
 		.limit(HEALTH_EXPORT_SINCE_ROW_CAP + 1);
 	const truncated = rows.length > HEALTH_EXPORT_SINCE_ROW_CAP;
 	return {
@@ -377,6 +437,11 @@ export type HealthExportPending = HealthExportPlan & {
  * log except an unaccepted AI estimate). Older iOS gets the legacy rule. Only the iOS
  * device pull on the current rule assigns missing sync ids; the MCP preview
  * stays read-only.
+ *
+ * Water (nutrition-water): iOS 1.7.3+ and non-iOS callers also get one
+ * dietaryWater sample per live water log and a delete per voided one. A purge
+ * includes water deletes for those clients even when the flag is off, so
+ * samples written earlier can still be removed. Older iOS never sees water.
  */
 export async function getHealthExportPending(
 	env: Env,
@@ -422,6 +487,7 @@ export async function getHealthExportPending(
 			nextCursor: cursor,
 		};
 	}
+	const waterClient = waterHealthClientAllowed(flags);
 	if (purge) {
 		const { rows } = await loadRows(env, principal, now);
 		const deletes = planHealthPurge({
@@ -429,6 +495,15 @@ export async function getHealthExportPending(
 			viewerUserId: principal.userId,
 			extraSyncIds: Object.keys(cursor.written),
 		});
+		if (waterClient) {
+			const water = await loadWaterRows(env, principal, now);
+			deletes.push(
+				...planWaterHealthPurge({
+					rows: water.rows,
+					viewerUserId: principal.userId,
+				}),
+			);
+		}
 		return {
 			...empty,
 			deletes,
@@ -445,8 +520,14 @@ export async function getHealthExportPending(
 		flags,
 	);
 	const rules: HealthExportRules = healthExportRulesFor(flags);
-	const loaded = await loadRows(env, principal, now, input.since);
-	const { truncated } = loaded;
+	const waterOn = waterClient && (await isNutritionWaterEnabled(env, flags));
+	const [loaded, water] = await Promise.all([
+		loadRows(env, principal, now, input.since),
+		waterOn
+			? loadWaterRows(env, principal, now, input.since)
+			: Promise.resolve(null),
+	]);
+	const truncated = loaded.truncated || water?.truncated === true;
 	if (truncated) {
 		return {
 			...empty,
@@ -475,6 +556,15 @@ export async function getHealthExportPending(
 		liveSyncIds,
 		rules,
 	});
+	if (water) {
+		const waterPlan = planWaterHealthExport({
+			rows: water.rows,
+			viewerUserId: principal.userId,
+			cursor,
+		});
+		plan.samples.push(...waterPlan.samples);
+		plan.deletes.push(...waterPlan.deletes);
+	}
 	return {
 		...plan,
 		enabled: preference.enabled,

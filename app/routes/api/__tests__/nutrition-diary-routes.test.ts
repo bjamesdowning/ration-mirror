@@ -149,6 +149,20 @@ function setup(metadata: string | null = null) {
 			tag_names text,
 			created_at integer not null
 		);
+		create table nutrition_water_log (
+			id text primary key,
+			user_id text not null,
+			fuel_date text not null,
+			amount_ml integer not null,
+			occurred_at integer not null,
+			source text not null,
+			idempotency_key text,
+			health_sync_id text,
+			health_sync_version integer,
+			consent_id text,
+			voided_at integer,
+			created_at integer not null default (unixepoch())
+		);
 		create table nutrition_saved_food (
 			id text primary key,
 			user_id text not null,

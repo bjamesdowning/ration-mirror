@@ -24,6 +24,13 @@ export const NUTRITION_HEALTH_EXPORT_IOS_MIN = "1.6.39";
  */
 export const HEALTH_EXPORT_RULES_IOS_MIN = "1.6.41";
 
+/**
+ * Apple Health dietaryWater. Older iOS writes HealthKit in grams for any
+ * non-energy type and does not know dietaryWater, so it never receives water
+ * samples or water deletes. Non-iOS callers (the MCP preview) see them.
+ */
+export const WATER_HEALTH_EXPORT_IOS_MIN = "1.7.3";
+
 export const FUEL_CAPTURE_SCAN_TO_CARGO = "Scan to Cargo";
 export const FUEL_CAPTURE_LOG_TO_FUEL = "Log to Fuel";
 
@@ -70,6 +77,15 @@ export function healthExportClientAllowed(
 	const version = context.clientVersion;
 	if (typeof version !== "string") return false;
 	return isVersionAtLeast(version, NUTRITION_HEALTH_EXPORT_IOS_MIN);
+}
+
+export function waterHealthClientAllowed(
+	context: ClientVersionContext,
+): boolean {
+	if (context.clientPlatform !== "ios") return true;
+	const version = context.clientVersion;
+	if (typeof version !== "string") return false;
+	return isVersionAtLeast(version, WATER_HEALTH_EXPORT_IOS_MIN);
 }
 
 export function healthExportRulesFor(

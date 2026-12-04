@@ -16,6 +16,7 @@ import { registerPreferencesTools } from "./tools/preferences";
 import { registerReadTools } from "./tools/read";
 import { registerSavedFoodTools } from "./tools/saved-food";
 import { registerSupplyTools } from "./tools/supply";
+import { registerWaterTools } from "./tools/water";
 
 /**
  * Registers the credit-free MCP kitchen tool surface.
@@ -42,6 +43,7 @@ export async function registerTools(
 	await registerSavedFoodTools(server, toolsEnv);
 	await registerFoodLogTools(server, toolsEnv);
 	await registerHealthExportTools(server, toolsEnv);
+	await registerWaterTools(server, toolsEnv);
 	// Sorted, caller-filtered, compact tools/list (#18, #21).
 	await finalizeMcpToolSurface(server);
 }

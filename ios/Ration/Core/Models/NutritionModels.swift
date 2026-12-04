@@ -14,11 +14,22 @@ struct NutritionGoal: Codable, Sendable, Identifiable, Equatable {
     let effectiveTo: String?
     let consentAt: Date?
     let createdAt: Date
+    /// Water goal in ml (nutrition-water). Omitted by the server when unset.
+    var waterMl: Double? = nil
 
     /// True when at least one nutrient target is set (mirrors server `countSetGoalNutrients`).
     var hasAnyTarget: Bool {
         dailyEnergyKcal != nil || proteinG != nil || carbsG != nil || fatG != nil || fiberG != nil
     }
+}
+
+/// What a goal save does to the water goal.
+enum WaterGoalChange: Equatable, Sendable {
+    /// Leave `waterMl` out: the server keeps the current water goal.
+    case keep
+    case set(Int)
+    /// Send `waterMl: null`.
+    case clear
 }
 
 struct NutritionGoalResponse: Codable, Sendable {
@@ -49,6 +60,42 @@ struct NutritionGoalUpsertRequest: Encodable, Sendable {
     var fiberG: Double?
     let effectiveFrom: String
     let operationKey: String = UUID().uuidString
+    /// nutrition-water only. `.keep` sends nothing, as before.
+    var water: WaterGoalChange = .keep
+    /// The whole form is being saved: a blank target is sent as `null` so the
+    /// server clears it instead of carrying it forward. Used with water.
+    var sendsBlankTargetsAsNull = false
+
+    private enum CodingKeys: String, CodingKey {
+        case dailyEnergyKcal, proteinG, carbsG, fatG, fiberG, effectiveFrom, operationKey, waterMl
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        for (key, value) in [
+            (CodingKeys.dailyEnergyKcal, dailyEnergyKcal),
+            (.proteinG, proteinG),
+            (.carbsG, carbsG),
+            (.fatG, fatG),
+            (.fiberG, fiberG),
+        ] {
+            if let value {
+                try container.encode(value, forKey: key)
+            } else if sendsBlankTargetsAsNull {
+                try container.encodeNil(forKey: key)
+            }
+        }
+        try container.encode(effectiveFrom, forKey: .effectiveFrom)
+        try container.encode(operationKey, forKey: .operationKey)
+        switch water {
+        case .keep:
+            break
+        case .set(let ml):
+            try container.encode(ml, forKey: .waterMl)
+        case .clear:
+            try container.encodeNil(forKey: .waterMl)
+        }
+    }
 }
 
 enum NutritionConsentPurpose: String, Codable, CaseIterable, Sendable {

@@ -393,6 +393,10 @@ export async function eraseNutritionData(
 			db
 				.prepare("DELETE FROM nutrition_intake WHERE user_id = ?")
 				.bind(input.userId),
+			// Water is part of food tracking and erased with it.
+			db
+				.prepare("DELETE FROM nutrition_water_log WHERE user_id = ?")
+				.bind(input.userId),
 			db
 				.prepare(
 					`DELETE FROM nutrition_operation WHERE user_id = ? AND operation_type IN (${INTAKE_ERASE_OPERATION_TYPES.map((type) => `'${type}'`).join(", ")})`,

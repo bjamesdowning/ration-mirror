@@ -261,6 +261,8 @@ export default [
 		"api/nutrition/saved-food/:id",
 		"routes/api/nutrition.saved-food.$id.ts",
 	),
+	route("api/nutrition/water", "routes/api/nutrition.water.ts"),
+	route("api/nutrition/water/:id", "routes/api/nutrition.water.$id.ts"),
 	route("api/privacy/nutrition", "routes/api/privacy.nutrition.ts"),
 	route("api/privacy/features", "routes/api/privacy.features.ts"),
 	route("api/undo", "routes/api/undo.ts"),
@@ -729,6 +731,14 @@ export default [
 	route(
 		"api/mobile/v1/nutrition/resolve",
 		"routes/api/mobile/v1.nutrition.resolve.ts",
+	),
+	route(
+		"api/mobile/v1/nutrition/water",
+		"routes/api/mobile/v1.nutrition.water.ts",
+	),
+	route(
+		"api/mobile/v1/nutrition/water/:id",
+		"routes/api/mobile/v1.nutrition.water.$id.ts",
 	),
 	route(
 		"api/mobile/v1/privacy/nutrition",

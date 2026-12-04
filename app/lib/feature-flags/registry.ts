@@ -211,6 +211,14 @@ export const FLAG_REGISTRY: Record<string, FlagRegistryEntry> = {
 		clientKey: "nutritionFuelPage",
 		iosAlwaysOn: false,
 	},
+	"nutrition-water": {
+		defaultEnabled: false,
+		description:
+			"Water tracking in Daily Fuel: water bar, water logs, a water goal, MCP water tools, and Apple Health dietaryWater (iOS 1.7.3+). On only when nutrition-fast-log and nutrition-fuel-page are on. Free for everyone; never counts toward the Fuel cap",
+		clientVisible: true,
+		clientKey: "nutritionWater",
+		iosAlwaysOn: false,
+	},
 	"plan-fuel-actions": {
 		defaultEnabled: false,
 		description:

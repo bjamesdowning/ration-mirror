@@ -16,7 +16,10 @@ import {
 	coerceFiniteNumber,
 	toIsoDateString,
 } from "~/lib/nutrition/dto.server";
-import { isNutritionFuelPageEnabled } from "~/lib/nutrition/fast-log-flag.server";
+import {
+	assertNutritionWater,
+	isNutritionFuelPageEnabled,
+} from "~/lib/nutrition/fast-log-flag.server";
 import { resolveNutritionCapabilities } from "~/lib/nutrition/feature-policy.server";
 import {
 	ensureFuelTimeZone,
@@ -372,6 +375,13 @@ export type SetNutritionGoalInput = {
 	fatG: number | null;
 	fiberG: number | null;
 	effectiveFrom: string;
+	/**
+	 * Water goal in ml (nutrition-water). Absent keeps the open goal's water
+	 * goal, null clears it.
+	 */
+	waterMl?: number | null;
+	/** Water-only change: carry energy, macros, and fibre from the open goal. */
+	keepOtherTargets?: true;
 };
 
 export function requireScope(
@@ -1721,6 +1731,74 @@ function sameGoalTarget(
 	return Math.abs(stored - incoming) < 1e-6;
 }
 
+type GoalTargets = {
+	dailyEnergyKcal: number | null;
+	proteinG: number | null;
+	carbsG: number | null;
+	fatG: number | null;
+	fiberG: number | null;
+	waterMl: number | null;
+};
+
+/** The person's open-ended goal (effective_to IS NULL), if any. */
+async function currentOpenGoal(
+	db: ReturnType<typeof drizzle>,
+	userId: string,
+	activeAsOf: { effectiveTo: string | null } | null | undefined,
+): Promise<Partial<GoalTargets> | null> {
+	if (activeAsOf && activeAsOf.effectiveTo == null) {
+		return activeAsOf as Partial<GoalTargets>;
+	}
+	const [open] = await db
+		.select()
+		.from(schema.nutritionGoal)
+		.where(
+			and(
+				eq(schema.nutritionGoal.userId, userId),
+				isNull(schema.nutritionGoal.effectiveTo),
+			),
+		)
+		.limit(1);
+	return open ?? null;
+}
+
+/**
+ * The targets a new goal row stores. Absent `waterMl` keeps the open goal's
+ * water goal (so a client that does not know water never clears it); a
+ * water-only change keeps the open goal's other targets.
+ */
+export function resolveGoalTarget(
+	input: SetNutritionGoalInput,
+	open: Partial<GoalTargets> | null,
+): GoalTargets {
+	const others = input.keepOtherTargets
+		? {
+				dailyEnergyKcal: open?.dailyEnergyKcal ?? null,
+				proteinG: open?.proteinG ?? null,
+				carbsG: open?.carbsG ?? null,
+				fatG: open?.fatG ?? null,
+				fiberG: open?.fiberG ?? null,
+			}
+		: {
+				dailyEnergyKcal: input.dailyEnergyKcal,
+				proteinG: input.proteinG,
+				carbsG: input.carbsG,
+				fatG: input.fatG,
+				fiberG: input.fiberG,
+			};
+	const target: GoalTargets = {
+		...others,
+		waterMl:
+			input.waterMl === undefined ? (open?.waterMl ?? null) : input.waterMl,
+	};
+	if (Object.values(target).every((value) => value == null)) {
+		throw new NutritionOperationValidationError(
+			"Set at least one nutrient target",
+		);
+	}
+	return target;
+}
+
 export async function setGoal(
 	env: Env,
 	principal: NutritionPrincipal,
@@ -1731,11 +1809,15 @@ export async function setGoal(
 	assertOperationKey(input.operationKey);
 	await assertFeatureEnabled(env, "nutrition-goals", flags);
 	await assertAgentProcessingConsent(env.DB, principal);
+	if (input.waterMl !== undefined || input.keepOtherTargets) {
+		await assertNutritionWater(env, flags);
+	}
 	const consent = await assertActiveNutritionConsent(
 		env.DB,
 		principal.userId,
 		"goals",
 	);
+	// Absent optional keys drop out, so a payload without water hashes as before.
 	const requestHash = await hashNutritionRequest({
 		operationType: "set_goal",
 		...input,
@@ -1769,15 +1851,20 @@ export async function setGoal(
 		principal.userId,
 		input.effectiveFrom,
 	);
+	const target = resolveGoalTarget(
+		input,
+		await currentOpenGoal(db, principal.userId, openGoal),
+	);
 	if (
 		openGoal &&
 		openGoal.effectiveTo == null &&
 		openGoal.effectiveFrom === input.effectiveFrom &&
-		sameGoalTarget(openGoal.dailyEnergyKcal, input.dailyEnergyKcal) &&
-		sameGoalTarget(openGoal.proteinG, input.proteinG) &&
-		sameGoalTarget(openGoal.carbsG, input.carbsG) &&
-		sameGoalTarget(openGoal.fatG, input.fatG) &&
-		sameGoalTarget(openGoal.fiberG, input.fiberG)
+		sameGoalTarget(openGoal.dailyEnergyKcal, target.dailyEnergyKcal) &&
+		sameGoalTarget(openGoal.proteinG, target.proteinG) &&
+		sameGoalTarget(openGoal.carbsG, target.carbsG) &&
+		sameGoalTarget(openGoal.fatG, target.fatG) &&
+		sameGoalTarget(openGoal.fiberG, target.fiberG) &&
+		sameGoalTarget(openGoal.waterMl ?? null, target.waterMl)
 	) {
 		return {
 			operationId: openGoal.id,
@@ -1819,11 +1906,12 @@ export async function setGoal(
 			db.insert(schema.nutritionGoal).values({
 				id: operationId,
 				userId: principal.userId,
-				dailyEnergyKcal: input.dailyEnergyKcal,
-				proteinG: input.proteinG,
-				carbsG: input.carbsG,
-				fatG: input.fatG,
-				fiberG: input.fiberG,
+				dailyEnergyKcal: target.dailyEnergyKcal,
+				proteinG: target.proteinG,
+				carbsG: target.carbsG,
+				fatG: target.fatG,
+				fiberG: target.fiberG,
+				waterMl: target.waterMl,
 				effectiveFrom: input.effectiveFrom,
 				effectiveTo: null,
 				consentAt: consent.grantedAt,

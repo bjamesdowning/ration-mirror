@@ -14,6 +14,7 @@ describe("getNutritionSummary cross-org diary", () => {
 				carbs_g real,
 				fat_g real,
 				fiber_g real,
+				water_ml integer,
 				effective_from text not null,
 				effective_to text,
 				consent_at integer not null,

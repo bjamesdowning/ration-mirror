@@ -233,11 +233,14 @@ export function serializeNutritionGoal(
 		id?: string;
 		consentAt?: Date | string | null;
 		createdAt?: Date | string | null;
+		waterMl?: number | null;
 	},
 ): NutritionGoalDTO & {
 	id?: string;
 	consentAt?: string;
 	createdAt?: string;
+	/** Present only when a water goal is set (nutrition-water). */
+	waterMl?: number;
 } {
 	const dto: NutritionGoalDTO = {
 		schemaVersion: 2,
@@ -250,6 +253,9 @@ export function serializeNutritionGoal(
 		effectiveTo: goal.effectiveTo,
 	};
 	if (goal.id) dto.id = goal.id;
+	if (goal.waterMl != null && goal.waterMl > 0) {
+		(dto as NutritionGoalDTO & { waterMl?: number }).waterMl = goal.waterMl;
+	}
 	const consentAt = toIso(goal.consentAt ?? undefined);
 	const createdAt = toIso(goal.createdAt ?? undefined);
 	if (consentAt) dto.consentAt = consentAt;

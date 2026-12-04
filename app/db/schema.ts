@@ -1420,6 +1420,8 @@ export const nutritionGoal = sqliteTable(
 		carbsG: real("carbs_g"),
 		fatG: real("fat_g"),
 		fiberG: real("fiber_g"),
+		/** Daily water target in whole millilitres (1–10,000). Null = no water goal. */
+		waterMl: integer("water_ml"),
 		/** Inclusive start date YYYY-MM-DD (UTC calendar). */
 		effectiveFrom: text("effective_from").notNull(),
 		/** Inclusive end date YYYY-MM-DD; null = open-ended. */
@@ -1785,6 +1787,60 @@ export const nutritionFuelDay = sqliteTable(
 	(table) => [
 		primaryKey({ columns: [table.userId, table.fuelDate] }),
 		check("nutrition_fuel_day_used_nonnegative", sql`${table.used} >= 0`),
+	],
+);
+
+/**
+ * One row per water tap in Daily Fuel, in whole millilitres. Free for everyone
+ * and never counted toward the free Fuel cap. Undo is a soft void.
+ * Tenancy: Person.
+ */
+export const nutritionWaterLog = sqliteTable(
+	"nutrition_water_log",
+	{
+		id: text("id")
+			.primaryKey()
+			.$defaultFn(() => crypto.randomUUID()),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		/** The person's Fuel day (YYYY-MM-DD in their Fuel time zone). */
+		fuelDate: text("fuel_date").notNull(),
+		amountMl: integer("amount_ml").notNull(),
+		occurredAt: integer("occurred_at", { mode: "timestamp" }).notNull(),
+		/** app | web | mcp | copilot */
+		source: text("source").notNull(),
+		idempotencyKey: text("idempotency_key"),
+		/** Stable Health identity. One dietaryWater sample per log. */
+		healthSyncId: text("health_sync_id"),
+		healthSyncVersion: integer("health_sync_version"),
+		consentId: text("consent_id").references(() => nutritionConsent.id, {
+			onDelete: "restrict",
+		}),
+		voidedAt: integer("voided_at", { mode: "timestamp" }),
+		createdAt: integer("created_at", { mode: "timestamp" })
+			.notNull()
+			.default(sql`(unixepoch())`),
+	},
+	(table) => [
+		/** Day totals: covering, live rows only. */
+		index("nutrition_water_log_user_day_live_idx")
+			.on(table.userId, table.fuelDate, table.amountMl)
+			.where(sql`${table.voidedAt} IS NULL`),
+		/** Health incremental pulls, export, and erase (includes voided rows). */
+		index("nutrition_water_log_user_created_idx").on(
+			table.userId,
+			table.createdAt,
+		),
+		/** Retention purge. */
+		index("nutrition_water_log_occurred_idx").on(table.occurredAt),
+		uniqueIndex("nutrition_water_log_user_idem_uidx")
+			.on(table.userId, table.idempotencyKey)
+			.where(sql`${table.idempotencyKey} IS NOT NULL`),
+		check(
+			"nutrition_water_log_amount_range",
+			sql`${table.amountMl} BETWEEN 1 AND 5000`,
+		),
 	],
 );
 

@@ -169,6 +169,7 @@ CREATE TABLE nutrition_goal (
   carbs_g REAL,
   fat_g REAL,
   fiber_g REAL,
+  water_ml INTEGER,
   effective_from TEXT NOT NULL,
   effective_to TEXT,
   consent_at INTEGER NOT NULL,

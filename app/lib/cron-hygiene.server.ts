@@ -5,10 +5,12 @@
 
 import { log } from "~/lib/logging.server";
 import { backfillFuelDatesBounded } from "~/lib/nutrition/fuel-backfill.server";
+import { nutritionIntakeRetentionCutoff } from "~/lib/nutrition/goal-effective";
 import {
 	purgeExpiredNutritionIntake,
 	purgeExpiredNutritionRecomputeJobs,
 } from "~/lib/nutrition/persist.server";
+import { EXPIRED_WATER_LOG_DELETE_SQL } from "~/lib/nutrition/water-read.server";
 import { pruneUnconsentedOAuthClients } from "~/lib/oauth-client-prune.server";
 import { retryFailedPurgeJobs } from "~/lib/purge-retry-cron.server";
 
@@ -176,6 +178,22 @@ async function purgeExpiredNutritionRetention(
 		}
 	} catch (err) {
 		log.error("[CRON] Nutrition intake purge failed", err, {
+			event: "cron_purge_failed",
+		});
+	}
+	try {
+		// Water grows one row per tap, so it uses the batched loop (up to
+		// 20,000 rows per run) rather than one capped delete.
+		const deleted = await deleteExpiredRowsInBatches(
+			env.DB,
+			EXPIRED_WATER_LOG_DELETE_SQL,
+			Math.floor(nutritionIntakeRetentionCutoff(now).getTime() / 1000),
+		);
+		if (deleted > 0) {
+			log.info("[CRON] Purged expired water logs", { deleted });
+		}
+	} catch (err) {
+		log.error("[CRON] Water log purge failed", err, {
 			event: "cron_purge_failed",
 		});
 	}

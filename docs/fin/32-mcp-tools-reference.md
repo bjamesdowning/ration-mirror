@@ -26,7 +26,7 @@ The main ones:
 | `commit_manifest_plan` | Writes a multi-entry Manifest plan (and can sync Supply) |
 | `complete_supply_list` | Docks purchased Supply Items into Cargo and removes them from the list. Merges into the linked Cargo item, then the same name, then a similar name only for the same food in the same unit family; otherwise a new Cargo item. Returns `mergedInto {id, name}` per item |
 
-The full set: `apply_inventory_import`, `apply_inventory_remove`, `clear_active_meals`, `clear_health_export`, `clear_manifest_intake`, `clear_nutrition_goal`, `clear_nutrition_match`, `commit_manifest_plan`, `complete_supply_list`, `delete_meal`, `delete_saved_food`, `import_inventory_csv`, `remove_cargo_item`, `remove_meal_plan_entry`, `remove_supply_item`, `save_diary_food_to_kitchen`, `set_health_export` and `void_diary_food`. Ask Ration (Copilot) passes `confirm: true` only after you tap **Approve**; for the preview-then-apply tools (`apply_inventory_import`, `apply_inventory_remove`) and the single-line removals (`remove_meal_plan_entry`, `remove_supply_item`) it binds `confirm: true` itself, because you confirm those in the chat.
+The full set: `apply_inventory_import`, `apply_inventory_remove`, `clear_active_meals`, `clear_health_export`, `clear_manifest_intake`, `clear_nutrition_goal`, `clear_nutrition_match`, `commit_manifest_plan`, `complete_supply_list`, `delete_meal`, `delete_saved_food`, `import_inventory_csv`, `remove_cargo_item`, `remove_meal_plan_entry`, `remove_supply_item`, `save_diary_food_to_kitchen`, `set_health_export`, `void_diary_food` and `void_water_log`. Ask Ration (Copilot) passes `confirm: true` only after you tap **Approve**; for the preview-then-apply tools (`apply_inventory_import`, `apply_inventory_remove`) and the single-line removals (`remove_meal_plan_entry`, `remove_supply_item`) it binds `confirm: true` itself, because you confirm those in the chat.
 
 ## Rate limit categories
 
@@ -109,7 +109,7 @@ Gated by nutrition feature flags. Not medical advice. Cargo/meal read and write 
 |------|-------|---------|
 | `get_nutrition_summary` | `mcp:nutrition:read` | Daily intake totals (energy + macros + optional fiber) for a UTC date range, plus active goal and additive `vsGoal` remaining/overage for the last day. `from`/`to` default to today UTC. Requires nutrition-goals or nutrition-manifest. |
 | `list_nutrition_intakes` | `mcp:nutrition:read` | Row-level personal intake history for a UTC range (cursor-paginated). |
-| `set_nutrition_goal` | `mcp:nutrition:write` | Idempotently upsert a personal daily goal using `operationKey` (active consent required). Requires nutrition-goals. Store only numbers the person states. Do not suggest, calculate, or invent a target. |
+| `set_nutrition_goal` | `mcp:nutrition:write` | Idempotently upsert a personal daily goal using `operationKey` (active consent required). Requires nutrition-goals. `waterMl` (whole ml, needs nutrition-water): leave it out to keep your water goal, send `null` to clear it. Store only numbers the person states. Do not suggest, calculate, or invent a target. |
 | `clear_nutrition_goal` | `mcp:nutrition:write` | Idempotently clear the active goal as of a date using `operationKey`. Requires nutrition-goals. **`confirm: true`.** |
 | `log_manifest_intake` | `mcp:nutrition:write` | Atomic private Eat / plate-up for prepared entries (`operationKey` + `portions[]` with per-item keys). `servings` is 0.01–100, or `amount`+`unit` (`serving` \| `g` \| `oz`) when `get_meal_plan` `gramsPerServing` is present. Consent must already be active in Ration. Never deducts Cargo. Optional `notes` (≤280) persist only when nutrition-intake-notes is on. |
 | `clear_manifest_intake` | `mcp:nutrition:write` | Atomically soft-void personal intake using `operationKey`. **`confirm: true`.** Does not uncook. |
@@ -125,6 +125,9 @@ These personal Macro Tracking tools only appear when the matching nutrition feat
 | `log_diary_food` | `mcp:nutrition:write` | Log one food you ate (typed macros or a saved food). `estimated` marks an AI estimate. Approval required. Does not change Cargo, Galley, Manifest or Supply. 0 credits. |
 | `update_diary_food` | `mcp:nutrition:write` | Replace one of your food logs. Approval required. 0 credits. |
 | `void_diary_food` | `mcp:nutrition:write` | Void one of your food logs. Destructive; approval required; **requires `confirm: true`**. |
+| `log_water` | `mcp:nutrition:write` | Log water you drank to Daily Fuel, in ml, L or US fl oz (needs `nutrition-water`). Up to 5,000 ml per log and 10,000 ml per day. Free and never counts toward the Fuel limit. No approval prompt. |
+| `void_water_log` | `mcp:nutrition:write` | Undo one water log (needs `nutrition-water`). **Requires `confirm: true`**. |
+| `get_water_summary` | `mcp:nutrition:read` | Your water per day for up to 93 days, with your water goal if you set one (needs `nutrition-water`). No writes. |
 | `save_diary_food_to_kitchen` | `mcp:nutrition:write` | Copy a food log into the kitchen as a Cargo item or a Meal. Destructive for the shared kitchen; approval required; **requires `confirm: true`**. |
 | `set_diary_layout` | `mcp:preferences:write` | Choose timeline or slots for your own day list. Approval required. |
 | `list_saved_foods` | `mcp:nutrition:read` | Your saved foods (needs `nutrition-saved-food`). |

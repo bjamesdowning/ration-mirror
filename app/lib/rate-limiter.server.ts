@@ -221,6 +221,12 @@ export const RATE_LIMITS: Record<string, RateLimitConfig> = {
 		keyPrefix: "rate:cargo_nutrition_refresh",
 		failClosed: true,
 	},
+	/** Water taps in Daily Fuel (log and undo). One tap is one request. */
+	nutrition_water_write: {
+		windowMs: 60_000,
+		maxRequests: 60,
+		keyPrefix: "rate:nutrition_water_write",
+	},
 	/** Nutrition day summary reads. */
 	nutrition_summary: {
 		windowMs: 60_000,

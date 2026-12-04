@@ -41,6 +41,7 @@ export const MCP_TOOL_TITLES: Readonly<Record<string, string>> = {
 	get_nutrition_summary: "Get nutrition summary",
 	get_supply_list: "Get Supply List",
 	get_user_preferences: "Get preferences",
+	get_water_summary: "Get water summary",
 	import_inventory_csv: "Import Cargo CSV",
 	list_inventory: "List Cargo",
 	list_meals: "List Meals",
@@ -50,6 +51,7 @@ export const MCP_TOOL_TITLES: Readonly<Record<string, string>> = {
 	list_supply_lists: "List Supply Lists",
 	log_diary_food: "Add Fuel entry",
 	log_manifest_intake: "Log Manifest entry as eaten",
+	log_water: "Log water",
 	lookup_food_barcode: "Look up food barcode",
 	manage_supply_staples: "Manage Supply staples",
 	mark_supply_purchased_bulk: "Mark Supply Items purchased",
@@ -82,6 +84,7 @@ export const MCP_TOOL_TITLES: Readonly<Record<string, string>> = {
 	update_supply_item: "Update Supply Item",
 	update_user_preferences: "Update preferences",
 	void_diary_food: "Remove Fuel entry",
+	void_water_log: "Remove water log",
 };
 
 /** Title for a tool, or undefined when none is set (a test fails on that). */

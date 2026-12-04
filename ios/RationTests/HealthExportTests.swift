@@ -62,7 +62,7 @@ func healthPendingSample(
 
 func healthPendingDelete(
     _ healthSyncId: String,
-    types: [String] = HealthExportPolicy.quantityTypes
+    types: [String] = HealthExportPolicy.foodQuantityTypes
 ) -> HealthExportPendingResponse.Delete {
     HealthExportPendingResponse.Delete(
         healthSyncId: healthSyncId,
@@ -427,5 +427,43 @@ final class HealthExportTests: XCTestCase {
             "Some foods weren't copied to Apple Health. 2 failed."
         )
         XCTAssertNil(HealthExportStatusText.failure(failed: 0, unauthorized: 0, error: nil))
+    }
+
+    func testWritesWaterInMillilitresOnlyWhenAllowed() {
+        let water = HealthExportPendingResponse.Sample(
+            syncIdentifier: "ration:sync-w:dietaryWater",
+            syncVersion: 1,
+            quantityType: "dietaryWater",
+            value: 250,
+            unit: "ml",
+            healthSyncId: "sync-w",
+            occurredAt: "2026-12-04T08:30:00.000Z",
+            foodName: "Water"
+        )
+        let allowed = HealthExportDevicePlan.make(
+            samples: [water],
+            deletes: [healthPendingDelete("sync-v", types: ["dietaryWater"])],
+            authorizedTypes: Set(HealthExportPolicy.quantityTypes)
+        )
+        XCTAssertEqual(allowed.saveBatches.first?.first?.quantityType, "dietaryWater")
+        XCTAssertEqual(allowed.saveBatches.first?.first?.value, 250)
+        XCTAssertEqual(
+            allowed.deletes,
+            [HealthDeleteGroup(quantityType: "dietaryWater", syncIdentifiers: ["ration:sync-v:dietaryWater"])]
+        )
+        // Export turned on before 1.7.3: water was never asked for, so it is
+        // left for a later sync and not reported as a nutrient turned off.
+        let notAsked = HealthExportDevicePlan.make(
+            samples: [water, healthPendingSample("sync-1")],
+            deletes: [],
+            authorizedTypes: Set(HealthExportPolicy.foodQuantityTypes)
+        )
+        XCTAssertEqual(notAsked.saveCount, 1)
+        XCTAssertEqual(notAsked.unauthorized, 0)
+        XCTAssertEqual(
+            HealthExportPolicy.quantityType(ofIdentifier: "ration:sync-w:dietaryWater"),
+            "dietaryWater"
+        )
+        XCTAssertEqual(HealthExportPolicy.exportRulesVersion, 3)
     }
 }

@@ -278,3 +278,42 @@ export async function assertPlanFuelActions(
 		"Plan and Fuel actions are unavailable.",
 	);
 }
+
+/**
+ * Water tracking in Daily Fuel. Parents nutrition-fast-log and
+ * nutrition-fuel-page must be on (enforced here, not only in the dashboard).
+ * iOS below 1.6 fails closed like every Fuel child.
+ */
+export async function isNutritionWaterEnabled(
+	env: Env,
+	context: FlagshipEvaluationContext,
+): Promise<boolean> {
+	if (!nutritionFastLogClientAllowed(context)) return false;
+	const [fastLog, fuelPage, water] = await Promise.all([
+		isFeatureEnabled(env, "nutrition-fast-log", context),
+		isFeatureEnabled(env, "nutrition-fuel-page", context),
+		isFeatureEnabled(env, "nutrition-water", context),
+	]);
+	return fastLog && fuelPage && water;
+}
+
+export async function assertNutritionWater(
+	env: Env,
+	context: FlagshipEvaluationContext,
+): Promise<void> {
+	if (!(await isNutritionFuelPageEnabled(env, context))) {
+		throw data(
+			{
+				error: "Fuel is unavailable.",
+				code: FEATURE_DISABLED_CODE,
+			},
+			{ status: 403 },
+		);
+	}
+	await assertFeatureEnabled(
+		env,
+		"nutrition-water",
+		context,
+		"Water tracking is unavailable.",
+	);
+}

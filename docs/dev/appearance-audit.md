@@ -29,6 +29,7 @@ Theme contract: see README **Appearance & theming**. Tokens remapped by theme li
 | P1 | WeekView non-today columns | `WeekView.tsx` | Light-only chrome | Fixed — platinum / `dark:bg-white/5` |
 | P1 | Scan/Galley import card fills | ScanResultsModal, GalleyImportPreview | Inverted token | Fixed — platinum / white tints |
 | P1 | API key reveal input | `ApiKeysPanel.tsx` | Light-only chrome | Fixed — theme-aware input |
+| P1 | Supply Lists library cards (Live + saved lists) | `app/routes/hub/supply.lists.tsx`, `ListOriginChip.tsx` | Light-only chrome | Fixed — `bg-white dark:bg-white/5`, `dark:border-white/10`; guardrail test added |
 | P2 | Share Extension light-locked | `ios/RationShare/ShareViewController.swift` | Extension | Fixed — adaptive ceramic/carbon UIColors |
 | P2 | Bare labeled ProgressViews | SelectGroup, GroupSettings, AccountDeletion, PlateUp | Non-standard loading | Mitigated — Hyper-Green tint (+ material where present) |
 | P3 | System `Form` sheets | Cargo/Meal/Supply forms, privacy | System chrome bleed | Accepted for now — inherit forced scheme; ceramic list bg where scrolled |

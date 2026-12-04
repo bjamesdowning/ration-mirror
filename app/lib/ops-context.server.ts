@@ -69,6 +69,16 @@ export function getLogContext(): LogContext | undefined {
 	return opsEnvStore.getStore()?.log;
 }
 
+/**
+ * Identity of the current fetch, queue message or cron run (one
+ * `runWithOpsEnv` call). `undefined` outside a scope (unit tests, scripts).
+ * Use only as a WeakMap key for per-request memoisation, never to carry state
+ * from one request to another.
+ */
+export function getOpsScope(): object | undefined {
+	return opsEnvStore.getStore();
+}
+
 export function fetchLogContext(request: Request, worker: string): LogContext {
 	return {
 		handler: "fetch",

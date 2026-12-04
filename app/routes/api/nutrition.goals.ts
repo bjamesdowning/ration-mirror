@@ -141,6 +141,10 @@ export async function action({ request, context }: Route.ActionArgs) {
 			fatG: parsed.data.fatG,
 			fiberG: parsed.data.fiberG ?? null,
 			effectiveFrom: parsed.data.effectiveFrom,
+			...(parsed.data.waterMl !== undefined
+				? { waterMl: parsed.data.waterMl }
+				: {}),
+			...(parsed.data.keepOtherTargets ? { keepOtherTargets: true } : {}),
 		});
 
 		return {

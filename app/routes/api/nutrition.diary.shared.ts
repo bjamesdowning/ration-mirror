@@ -17,7 +17,9 @@ type DiaryArgs = {
 export async function resolveDiaryAuth(
 	args: DiaryArgs,
 ): Promise<{ groupId: string; userId: string }> {
-	if (args.request.headers.get("Authorization")?.startsWith("Bearer ") === true) {
+	if (
+		args.request.headers.get("Authorization")?.startsWith("Bearer ") === true
+	) {
 		const mobile = await requireMobileActiveGroup(args.context, args.request);
 		return { groupId: mobile.organizationId, userId: mobile.userId };
 	}
@@ -31,7 +33,13 @@ export async function resolveDiaryAuth(
 export async function withDiary(
 	args: DiaryArgs,
 	surface: "web" | "mobile",
-	bucket: "settings_mutation" | "api_export" | "scan" | "barcode_lookup",
+	bucket:
+		| "settings_mutation"
+		| "api_export"
+		| "scan"
+		| "barcode_lookup"
+		| "nutrition_water_write"
+		| "nutrition_summary",
 	run: (
 		started: Awaited<ReturnType<typeof beginDiaryRequest>>,
 	) => Promise<unknown>,

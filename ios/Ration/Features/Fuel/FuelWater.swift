@@ -38,7 +38,7 @@ struct FuelWaterBar: View {
                     .font(Typography.caption())
                     .foregroundStyle(Theme.hyperGreen)
                     .multilineTextAlignment(.center)
-                    .frame(width: 76, minHeight: 44)
+                    .frame(minWidth: 76, maxWidth: 76, minHeight: 44)
             }
         }
         .frame(width: 76)

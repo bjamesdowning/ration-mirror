@@ -7,6 +7,7 @@ import {
 	serializeNutritionGoal,
 	serializeNutritionSummary,
 } from "../../nutrition/dto.server";
+import { isNutritionWaterEnabled } from "../../nutrition/fast-log-flag.server";
 import {
 	INTAKE_SERVINGS_MAX,
 	INTAKE_SERVINGS_MIN,
@@ -28,6 +29,7 @@ import {
 import {
 	NutritionGoalUpsertSchema,
 	NutritionSummaryQuerySchema,
+	WATER_GOAL_MAX_ML,
 } from "../../schemas/nutrition";
 import { UuidSchema } from "../../schemas/uuid";
 import {
@@ -261,7 +263,7 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "set_nutrition_goal",
 			description:
-				"Set the caller's daily nutrition goal (any of energy, macros, fibre; at least one) using operationKey. Store only numbers the person states. Do not suggest, calculate, or invent a target. Not medical advice.",
+				"Set the caller's daily nutrition goal (any of energy, macros, fibre, water; at least one) using operationKey. Store only numbers the person states. Do not suggest, calculate, or invent a target. Not medical advice.",
 			inputSchema: z.object({
 				dailyEnergyKcal: z
 					.number()
@@ -288,6 +290,16 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 					.describe("Alias of carbsG. Persisted as carbsG."),
 				fatG: z.number().nonnegative().max(2_000).nullable().optional(),
 				fiberG: z.number().nonnegative().max(500).nullable().optional(),
+				waterMl: z
+					.number()
+					.int()
+					.min(1)
+					.max(WATER_GOAL_MAX_ML)
+					.nullable()
+					.optional()
+					.describe(
+						"Daily water goal in whole ml. Omit to keep the current water goal; null clears it. Sending only waterMl keeps the other targets.",
+					),
 				effectiveFrom: z
 					.string()
 					.regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YYYY-MM-DD"),
@@ -318,6 +330,16 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 						"Nutrition goals are not on for this account yet.",
 					);
 				}
+				if (
+					a.waterMl !== undefined &&
+					!(await isNutritionWaterEnabled(env, flagContext))
+				) {
+					return featureDisabled(
+						"set_nutrition_goal",
+						"Water tracking is unavailable.",
+						"Water goals are not on for this account yet. Send the goal without waterMl.",
+					);
+				}
 				const parsed = NutritionGoalUpsertSchema.safeParse(a);
 				if (!parsed.success) {
 					return err(
@@ -336,6 +358,10 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 					fatG: parsed.data.fatG,
 					fiberG: parsed.data.fiberG ?? null,
 					effectiveFrom: parsed.data.effectiveFrom,
+					...(parsed.data.waterMl !== undefined
+						? { waterMl: parsed.data.waterMl }
+						: {}),
+					...(parsed.data.keepOtherTargets ? { keepOtherTargets: true } : {}),
 				});
 				return ok(
 					"set_nutrition_goal",

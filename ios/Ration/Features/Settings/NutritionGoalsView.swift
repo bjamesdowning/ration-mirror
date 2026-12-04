@@ -17,9 +17,16 @@ final class NutritionGoalsViewModel {
     var carbsG: String = ""
     var fatG: String = ""
     var fiberG: String = ""
+    /// Water goal in the person's units (nutrition-water only).
+    var waterText: String = ""
+    /// Set by the view before `load`: water field shown and sent.
+    var waterEnabled = false
+    var waterSystem: WaterUnits.System = .metric
 
     var hasAnyValue: Bool {
-        [dailyEnergyKcal, proteinG, carbsG, fatG, fiberG].contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        var fields = [dailyEnergyKcal, proteinG, carbsG, fatG, fiberG]
+        if waterEnabled { fields.append(waterText) }
+        return fields.contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
     var goalsConsent: NutritionConsentStatus? {
@@ -75,6 +82,18 @@ final class NutritionGoalsViewModel {
         carbsG = goal?.carbsG.map(Self.formatWhole) ?? ""
         fatG = goal?.fatG.map(Self.formatWhole) ?? ""
         fiberG = goal?.fiberG.map(Self.formatWhole) ?? ""
+        waterText = FuelWaterGoalField.text(goalMl: goal?.waterMl, system: waterSystem)
+    }
+
+    /// With water on the whole form is sent: blank targets go as null so the
+    /// server clears them, and the water field is set, cleared, or untouched.
+    private func waterChange() -> WaterGoalChange? {
+        guard waterEnabled else { return .keep }
+        switch FuelWaterGoalField.parse(waterText, system: waterSystem) {
+        case .ml(let ml): return .set(ml)
+        case .blank: return goal?.waterMl == nil ? .keep : .clear
+        case .invalid: return nil
+        }
     }
 
     private static func formatWhole(_ value: Double) -> String {
@@ -97,6 +116,10 @@ final class NutritionGoalsViewModel {
             errorMessage = "Macro Tracking is off — turn it on in Account → Feature enablement to set goals."
             return false
         }
+        guard let water = waterChange() else {
+            errorMessage = FuelWaterGoalField.invalidMessage(waterSystem)
+            return false
+        }
         isSaving = true
         errorMessage = nil
         defer { isSaving = false }
@@ -107,7 +130,9 @@ final class NutritionGoalsViewModel {
                 carbsG: Self.parseOptional(carbsG),
                 fatG: Self.parseOptional(fatG),
                 fiberG: Self.parseOptional(fiberG),
-                effectiveFrom: ManifestDateHelpers.todayISO()
+                effectiveFrom: ManifestDateHelpers.todayISO(),
+                water: water,
+                sendsBlankTargetsAsNull: waterEnabled
             )
             let response = try await MutationRetry.once {
                 try await api.upsertNutritionGoal(body)
@@ -146,7 +171,7 @@ struct NutritionGoalsView: View {
     @FocusState private var focusedField: Field?
 
     private enum Field: Hashable {
-        case energy, protein, carbs, fat, fiber
+        case energy, protein, carbs, fat, fiber, water
     }
 
     private var macroTrackingEnabled: Bool {
@@ -189,7 +214,11 @@ struct NutritionGoalsView: View {
                 PrivacySettingsView()
             }
         }
-        .task { await model.load(api: env.api) }
+        .task {
+            model.waterEnabled = env.session.clientFlags.isNutritionWaterEnabled
+            model.waterSystem = WaterUnits.system(for: env.unitDisplayMode.mode)
+            await model.load(api: env.api)
+        }
     }
 
     private var form: some View {
@@ -205,6 +234,14 @@ struct NutritionGoalsView: View {
                 targetField("Carbs", text: $model.carbsG, suffix: "g", field: .carbs)
                 targetField("Fat", text: $model.fatG, suffix: "g", field: .fat)
                 targetField("Fiber", text: $model.fiberG, suffix: "g", field: .fiber)
+                if model.waterEnabled {
+                    targetField(
+                        "Water",
+                        text: $model.waterText,
+                        suffix: model.waterSystem == .us ? "fl oz" : "ml",
+                        field: .water
+                    )
+                }
             } header: {
                 Text("Daily targets")
             } footer: {

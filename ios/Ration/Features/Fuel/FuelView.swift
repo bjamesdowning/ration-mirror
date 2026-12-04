@@ -30,6 +30,10 @@ struct FuelView: View {
     @State private var failedTarget: String?
     @State private var showingCalendar = false
     @State private var isNavigating = false
+    @State private var showingWater = false
+    @State private var waterBusy = false
+    @State private var waterUndo: WaterLog?
+    @State private var waterUndoTask: Task<Void, Never>?
     var body: some View {
         NavigationStack(path: $path) {
         List {
@@ -42,7 +46,24 @@ struct FuelView: View {
             Section {
                 VStack(alignment: .leading, spacing: 16) {
                     if let day {
-                        FuelDaySummary(model: summary(for: day)) { showingGoals = true }
+                        HStack(alignment: .top, spacing: 12) {
+                            FuelDaySummary(model: summary(for: day)) { showingGoals = true }
+                            if let water = waterModel(day) {
+                                FuelWaterBar(
+                                    model: water,
+                                    tapMl: waterTapMl,
+                                    isEnabled: env.network.isOnline && !waterBusy,
+                                    onTap: { Task { await logWater(waterTapMl) } },
+                                    onOpenSheet: { showingWater = true },
+                                    onOpenGoals: { showingGoals = true }
+                                )
+                            }
+                        }
+                        if let undo = waterUndo, waterModel(day) != nil {
+                            FuelWaterUndo(text: "Added \(WaterUnits.format(undo.amountMl, waterSystem))") {
+                                Task { await undoWater(undo) }
+                            }
+                        }
                         FuelConsistencyRows(days: day.consistency)
                     } else if !loaded {
                         ProgressView()
@@ -173,7 +194,19 @@ struct FuelView: View {
             )
         }
         .sheet(isPresented: $showingPaywall) { PaywallView(context: .settings()) }
-        .sheet(isPresented: $showingGoals) { NutritionGoalsView() }
+        .sheet(isPresented: $showingGoals, onDismiss: {
+            Task { await load(date: day?.date ?? LocalDay.todayISO()) }
+        }) { NutritionGoalsView() }
+        .sheet(isPresented: $showingWater) {
+            WaterSheet(
+                fuelDate: day?.date ?? LocalDay.todayISO(),
+                system: waterSystem,
+                isOnline: env.network.isOnline,
+                onLog: { ml in await logWater(ml) },
+                onVoid: { log in await voidWater(log) },
+                onOpenGoals: { showingGoals = true }
+            )
+        }
         .sheet(isPresented: $showingBarcodeCamera) {
             FoodBarcodeCapture(code: $barcode) { value in
                 barcode = value
@@ -244,6 +277,137 @@ struct FuelView: View {
                 )
             }
         )
+    }
+
+    // MARK: - Water (nutrition-water, #43)
+
+    private var waterSystem: WaterUnits.System {
+        WaterUnits.system(for: env.unitDisplayMode.mode)
+    }
+
+    private var waterTapMl: Int {
+        FuelWaterTapMemory.amount(userId: env.session.session?.user.id, system: waterSystem)
+    }
+
+    /// Nil hides the bar: flag off, or a server without water on this day.
+    private func waterModel(_ day: FuelDayResponse) -> FuelWaterModel? {
+        guard env.session.clientFlags.isNutritionWaterEnabled, let water = day.water else { return nil }
+        return FuelWaterModel(water, system: waterSystem)
+    }
+
+    /// One tap or a sheet amount. The key is made once, so the single retry
+    /// replays the same log instead of adding a second one.
+    @discardableResult
+    private func logWater(_ ml: Int) async -> Bool {
+        guard let day, let water = waterModel(day) else { return false }
+        guard env.network.isOnline else {
+            message = "You're offline."
+            return false
+        }
+        if let refusal = water.refusal(adding: ml) {
+            message = refusal
+            return false
+        }
+        waterBusy = true
+        defer { waterBusy = false }
+        let body = WaterLogBody(amountMl: ml, idempotencyKey: UUID().uuidString, fuelDate: day.date)
+        do {
+            let response = try await MutationRetry.once {
+                try await env.api.logWater(body)
+            }
+            applyWater(response.day)
+            FuelWaterTapMemory.remember(ml, userId: env.session.session?.user.id)
+            if FuelWaterModel.crossesGoal(
+                from: water.totalMl,
+                to: response.day.totalMl,
+                goal: response.day.goalMl
+            ) {
+                Haptics.light()
+            }
+            showWaterUndo(response.log)
+            message = nil
+            await askWaterHealthIfNeeded()
+            return true
+        } catch {
+            message = waterMessage(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    private func voidWater(_ log: WaterLog) async -> Bool {
+        do {
+            let response = try await MutationRetry.once {
+                try await env.api.voidWaterLog(id: log.id)
+            }
+            applyWater(response.day)
+            if waterUndo?.id == log.id { clearWaterUndo() }
+            return true
+        } catch {
+            message = waterMessage(error)
+            return false
+        }
+    }
+
+    private func undoWater(_ log: WaterLog) async {
+        clearWaterUndo()
+        if !(await voidWater(log)) {
+            message = "Undo did not go through."
+        }
+    }
+
+    private func showWaterUndo(_ log: WaterLog) {
+        waterUndoTask?.cancel()
+        waterUndo = log
+        waterUndoTask = Task {
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            if waterUndo?.id == log.id { waterUndo = nil }
+        }
+    }
+
+    private func clearWaterUndo() {
+        waterUndoTask?.cancel()
+        waterUndoTask = nil
+        waterUndo = nil
+    }
+
+    /// Patches the loaded day (bar and this week's Water cell) without a reload.
+    private func applyWater(_ water: WaterDay) {
+        guard var next = day, next.date == water.fuelDate || next.consistency?.contains(where: { $0.date == water.fuelDate }) == true else {
+            return
+        }
+        if next.date == water.fuelDate {
+            next.water = FuelDayResponse.Water(totalMl: water.totalMl, goalMl: water.goalMl, count: water.count)
+        }
+        if let index = next.consistency?.firstIndex(where: { $0.date == water.fuelDate }) {
+            next.consistency?[index].waterMl = water.count > 0 ? Double(water.totalMl) : nil
+        }
+        day = next
+    }
+
+    private func waterMessage(_ error: Error) -> String {
+        let apiError = error as? APIError
+        if apiError?.code == "water_daily_limit" {
+            return FuelWaterModel.dayLimitMessage(waterSystem)
+        }
+        if apiError?.isFeatureDisabled == true {
+            return "Water tracking is off."
+        }
+        return apiError?.errorDescription ?? "That water log was not saved."
+    }
+
+    /// Export turned on before 1.7.3 never asked for water. Ask once, in
+    /// context, after the first water log; then copy the window again.
+    private func askWaterHealthIfNeeded() async {
+        guard env.healthExport.wantsBackgroundRefresh,
+              HealthKitExporter.shared.needsWaterAuthorization() else { return }
+        do {
+            try await HealthKitExporter.shared.requestWriteAuthorization()
+            env.healthExport.trigger(.manual)
+        } catch {
+            // Health stays as it was; water keeps logging in Ration.
+        }
     }
 
     private func fuelRocker(_ day: FuelDayResponse) -> some View {

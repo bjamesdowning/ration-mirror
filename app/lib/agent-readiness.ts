@@ -151,6 +151,9 @@ export const MCP_TOOL_GROUPS = [
 			"list_saved_foods",
 			"save_food",
 			"delete_saved_food",
+			"log_water",
+			"void_water_log",
+			"get_water_summary",
 		],
 	},
 	{

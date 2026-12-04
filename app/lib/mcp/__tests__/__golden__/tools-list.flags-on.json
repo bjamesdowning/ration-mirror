@@ -1419,6 +1419,35 @@
 		}
 	},
 	{
+		"name": "get_water_summary",
+		"title": "Get water summary",
+		"description": "The caller's water per Fuel day from..to (YYYY-MM-DD, at most 93 days): totalMl, goalMl (null when no water goal) and count. includeLogs adds the live logs (at most 500). Writes nothing.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"from": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"to": {
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"includeLogs": {
+					"type": "boolean"
+				}
+			},
+			"required": [
+				"from",
+				"to"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
 		"name": "import_inventory_csv",
 		"title": "Import Cargo CSV",
 		"description": "Import Cargo from a CSV string (max 1 MB) in one call. For large or untrusted input use preview_inventory_import. May add or overwrite Cargo. Destructive: needs confirm:true after the person agrees.",
@@ -1936,6 +1965,57 @@
 			},
 			"required": [
 				"portions"
+			]
+		},
+		"annotations": {
+			"destructiveHint": false,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "log_water",
+		"title": "Log water",
+		"description": "Log water the person says they drank to their Daily Fuel. Pass amount with unit ml, l or fl_oz (US); stored as whole ml, at most 5000 ml per log and 10000 ml per day (conflict water_daily_limit). fuelDate (YYYY-MM-DD) logs on another day at local noon. Reuse idempotencyKey on retry. Free, never counts toward the Fuel limit. Needs the person's Fuel consent. Not medical advice.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"amount": {
+					"type": "number",
+					"exclusiveMinimum": 0,
+					"maximum": 5000
+				},
+				"unit": {
+					"type": "string",
+					"enum": [
+						"ml",
+						"l",
+						"fl_oz"
+					]
+				},
+				"idempotencyKey": {
+					"type": "string",
+					"format": "uuid"
+				},
+				"fuelDate": {
+					"description": "Fuel day (YYYY-MM-DD). Logs at local noon on that day.",
+					"type": "string",
+					"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+				},
+				"occurredAt": {
+					"type": "string",
+					"format": "date-time"
+				},
+				"fuelTimeZone": {
+					"description": "The person's IANA time zone, for example Europe/Dublin. Needed only when Fuel has no zone yet.",
+					"type": "string",
+					"maxLength": 64
+				}
+			},
+			"required": [
+				"amount",
+				"unit",
+				"idempotencyKey"
 			]
 		},
 		"annotations": {
@@ -2762,7 +2842,7 @@
 	{
 		"name": "set_nutrition_goal",
 		"title": "Set nutrition goals",
-		"description": "Set the caller's daily nutrition goal (any of energy, macros, fibre; at least one) using operationKey. Store only numbers the person states. Do not suggest, calculate, or invent a target. Not medical advice.",
+		"description": "Set the caller's daily nutrition goal (any of energy, macros, fibre, water; at least one) using operationKey. Store only numbers the person states. Do not suggest, calculate, or invent a target. Not medical advice.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -2834,6 +2914,19 @@
 							"type": "number",
 							"minimum": 0,
 							"maximum": 500
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"waterMl": {
+					"description": "Daily water goal in whole ml. Omit to keep the current water goal; null clears it. Sending only waterMl keeps the other targets.",
+					"anyOf": [
+						{
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 10000
 						},
 						{
 							"type": "null"
@@ -3553,6 +3646,33 @@
 			"required": [
 				"operationKey",
 				"intakeId"
+			]
+		},
+		"annotations": {
+			"readOnlyHint": false,
+			"destructiveHint": true,
+			"idempotentHint": true,
+			"openWorldHint": false
+		}
+	},
+	{
+		"name": "void_water_log",
+		"title": "Remove water log",
+		"description": "Remove one of the caller's water logs by id (undo). A second call is a no-op. Destructive: needs confirm:true after the person agrees.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"confirm": {
+					"description": "true once the person agreed. Without it nothing changes.",
+					"type": "boolean"
+				},
+				"id": {
+					"type": "string",
+					"format": "uuid"
+				}
+			},
+			"required": [
+				"id"
 			]
 		},
 		"annotations": {

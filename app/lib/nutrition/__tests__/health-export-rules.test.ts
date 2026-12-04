@@ -550,6 +550,20 @@ function setup() {
 			verified integer not null,
 			created_at integer not null default 0
 		);
+		create table nutrition_water_log (
+			id text primary key,
+			user_id text not null,
+			fuel_date text not null,
+			amount_ml integer not null,
+			occurred_at integer not null,
+			source text not null,
+			idempotency_key text,
+			health_sync_id text,
+			health_sync_version integer,
+			consent_id text,
+			voided_at integer,
+			created_at integer not null default 0
+		);
 	`);
 	const insert = sqlite.prepare(
 		`insert into nutrition_intake (

@@ -6,9 +6,10 @@ enum HealthExportPolicy {
     static let minimumAppVersion = "1.6.39"
 
     /// Which server export rule this build last fully synced. 2 (1.6.41):
-    /// every usable Fuel log except an unaccepted AI estimate. A lower stored
-    /// value forces one full sync so older logs are written once.
-    static let exportRulesVersion = 2
+    /// every usable Fuel log except an unaccepted AI estimate. 3 (1.7.3):
+    /// water logs as dietaryWater. A lower stored value forces one full sync
+    /// so older logs are written once.
+    static let exportRulesVersion = 3
 
     /// HealthKit metadata key on an AI-estimate sample. Not an HK key, so
     /// HealthKit stores it as custom metadata.
@@ -19,13 +20,19 @@ enum HealthExportPolicy {
         estimate ? [estimateMetadataKey: true] : [:]
     }
 
-    static let quantityTypes = [
+    /// Water (nutrition-water), in millilitres. One sample per water log.
+    static let waterType = "dietaryWater"
+
+    /// The five food nutrients. Every Fuel log writes at most these.
+    static let foodQuantityTypes = [
         "dietaryEnergyConsumed",
         "dietaryProtein",
         "dietaryCarbohydrates",
         "dietaryFatTotal",
         "dietaryFiber",
     ]
+
+    static let quantityTypes = foodQuantityTypes + [waterType]
 
     static let refusedTypes: Set<String> = [
         "dailyTotal",
@@ -186,7 +193,11 @@ struct HealthExportDevicePlan: Equatable, Sendable {
                 continue
             }
             guard authorizedTypes.contains(sample.quantityType) else {
-                unauthorized += 1
+                // Water is asked for after the first water log, so a missing
+                // water permission is not a nutrient the person turned off.
+                if sample.quantityType != HealthExportPolicy.waterType {
+                    unauthorized += 1
+                }
                 continue
             }
             guard seen.insert(sample.syncIdentifier).inserted else { continue }

@@ -28,6 +28,15 @@ final class HealthKitExporter: HealthSampleWriting {
         return allowed
     }
 
+    /// True when Ration has never asked to write water on this iPhone (export
+    /// turned on before 1.7.3). The first water log asks once, in context.
+    func needsWaterAuthorization() -> Bool {
+        guard Self.isAvailable, let type = Self.types()[HealthExportPolicy.waterType] else {
+            return false
+        }
+        return store.authorizationStatus(for: type) == .notDetermined
+    }
+
     func save(_ samples: [HealthQuantitySample]) async throws {
         let objects = samples.compactMap(Self.quantitySample)
         guard !objects.isEmpty else { return }
@@ -60,6 +69,7 @@ final class HealthKitExporter: HealthSampleWriting {
             ("dietaryCarbohydrates", .dietaryCarbohydrates),
             ("dietaryFatTotal", .dietaryFatTotal),
             ("dietaryFiber", .dietaryFiber),
+            ("dietaryWater", .dietaryWater),
         ]
         var types: [String: HKQuantityType] = [:]
         for (name, identifier) in pairs {
@@ -70,9 +80,11 @@ final class HealthKitExporter: HealthSampleWriting {
 
     private static func quantitySample(_ sample: HealthQuantitySample) -> HKQuantitySample? {
         guard let type = types()[sample.quantityType] else { return nil }
-        let unit: HKUnit = sample.quantityType == "dietaryEnergyConsumed"
-            ? .kilocalorie()
-            : .gram()
+        let unit: HKUnit = switch sample.quantityType {
+        case "dietaryEnergyConsumed": .kilocalorie()
+        case HealthExportPolicy.waterType: .literUnit(with: .milli)
+        default: .gram()
+        }
         var metadata: [String: Any] = [
             HKMetadataKeySyncIdentifier: sample.syncIdentifier,
             HKMetadataKeySyncVersion: NSNumber(value: sample.syncVersion),

@@ -151,7 +151,8 @@ final class HealthExportCoordinator {
             }
             // The next sync after turning back on is a full copy.
             state(for: context.userId).syncedThrough = nil
-            return allowed.count == HealthExportPolicy.quantityTypes.count
+            // Water is optional: a person never asked for water has no water samples.
+            return allowed.isSuperset(of: HealthExportPolicy.foodQuantityTypes)
         } catch {
             lastError = Self.message(for: error)
             return false

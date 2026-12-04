@@ -144,7 +144,7 @@ export default function SupplyListsLibrary({
 			{live ? (
 				<Link
 					to="/hub/supply"
-					className="block rounded-2xl border-2 border-hyper-green bg-white p-4 shadow-glow-sm"
+					className="block rounded-2xl border-2 border-hyper-green bg-white p-4 shadow-glow-sm dark:bg-white/5"
 				>
 					<p className="text-xs font-bold uppercase tracking-widest text-hyper-green">
 						Live
@@ -226,7 +226,7 @@ export default function SupplyListsLibrary({
 						<li key={list.id}>
 							<Link
 								to={`/hub/supply/lists/${list.id}`}
-								className="block rounded-2xl border border-platinum bg-white p-4"
+								className="block rounded-2xl border border-platinum bg-white p-4 dark:border-white/10 dark:bg-white/5"
 							>
 								<ListOriginChip createdFrom={list.createdFrom} />
 								<h3 className="mt-2 text-lg font-semibold text-carbon">

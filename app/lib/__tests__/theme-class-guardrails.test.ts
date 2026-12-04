@@ -57,4 +57,34 @@ describe("theme class guardrails", () => {
 
 		expect(violations).toEqual([]);
 	});
+
+	/**
+	 * Supply > Lists dark mode: the saved-list cards were a bare `bg-white`
+	 * fill under `text-carbon` / `text-muted`, which remap to light text in
+	 * `.dark`, so the list name and counts were light on white.
+	 */
+	it("keeps Supply Lists card surfaces theme-aware (no bare bg-white)", () => {
+		const files = [
+			"app/routes/hub/supply.lists.tsx",
+			"app/components/supply/ListOriginChip.tsx",
+		];
+		const violations: string[] = [];
+		let whiteSurfaces = 0;
+
+		for (const rel of files) {
+			const text = readFileSync(join(process.cwd(), rel), "utf8");
+			for (const match of text.matchAll(/className="([^"]*)"/g)) {
+				const classes = match[1].split(/\s+/);
+				if (!classes.includes("bg-white")) continue;
+				whiteSurfaces += 1;
+				if (!classes.some((c) => c.startsWith("dark:bg-"))) {
+					violations.push(`${rel}: ${match[1]}`);
+				}
+			}
+		}
+
+		// Live card + saved-list card; guards against the scan matching nothing.
+		expect(whiteSurfaces).toBe(2);
+		expect(violations).toEqual([]);
+	});
 });

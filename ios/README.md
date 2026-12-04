@@ -51,6 +51,12 @@ The background task id is `com.mayutic.ration.health-export` (`UIBackgroundModes
 e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"com.mayutic.ration.health-export"]
 ```
 
+Water (`nutrition-water`, iOS 1.7.3+) is written as `dietaryWater` in millilitres (`HKUnit.literUnit(with: .milli)`), never grams. Export rules version 3. Water is optional: a person who turned export on before 1.7.3 is asked for water permission once, after their first water log (`HealthKitExporter.needsWaterAuthorization`), then a full sync runs. An unasked water type is not counted as "turned off in Health", and Remove all still succeeds without it.
+
+## Fuel water bar
+
+`FuelWater.swift` (bar, Undo caption, `WaterSheet`) and `FuelWaterModel.swift` (pure state, tap memory, goal field) behind `nutrition-water`. Tap adds the last amount (default 250 ml / 8 fl oz from `WaterUnits`); long-press or the plus badge opens the sheet. Hyper-Green on the platinum track, Reduce Motion respected, one light haptic when the day first reaches the goal. Taps are off offline. Units follow `unitDisplayMode` (Imperial and Cooking show US fl oz).
+
 ## Minimum supported version
 
 The server returns **426** `upgrade_required` to any iOS build below the `IOS_MIN_SUPPORTED_VERSION` wrangler var (see the root README, *Minimum iOS version*). `APIClient` turns that into `AppUpdateRequirement`, and `RootView` replaces the app with `UpdateRequiredView`: **Update Ration**, the server message, and **Open the App Store**. To test, point a debug build at a dev Worker with `IOS_MIN_SUPPORTED_VERSION` above `MARKETING_VERSION`.

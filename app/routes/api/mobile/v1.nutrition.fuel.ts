@@ -6,7 +6,10 @@ import {
 } from "~/lib/feature-flags/flags.server";
 import { log } from "~/lib/logging.server";
 import { requireMobileActiveGroup } from "~/lib/mobile/auth.server";
-import { isNutritionFuelPageEnabled } from "~/lib/nutrition/fast-log-flag.server";
+import {
+	isNutritionFuelPageEnabled,
+	isNutritionWaterEnabled,
+} from "~/lib/nutrition/fast-log-flag.server";
 import { selectPublishableFuelItems } from "~/lib/nutrition/fuel-dto.server";
 import { loadFuelDay } from "~/lib/nutrition/fuel-read.server";
 import { checkRateLimit, rateLimitResponse } from "~/lib/rate-limiter.server";
@@ -20,6 +23,8 @@ function finiteTotal(value: unknown): number | null {
 /**
  * GET /api/mobile/v1/nutrition/fuel?date=YYYY-MM-DD
  * The person's Fuel day. `used` and `limit` come from the server.
+ * With nutrition-water on: `water`, `goal.waterMl`, and per-day water in
+ * `consistency` (additive; absent when the flag is off).
  */
 export async function loader({ request, context }: Route.LoaderArgs) {
 	try {
@@ -52,7 +57,8 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 			}
 			date = parsedDate.data;
 		}
-		const day = await loadFuelDay(env.DB, userId, date);
+		const water = await isNutritionWaterEnabled(env, flags);
+		const day = await loadFuelDay(env.DB, userId, date, undefined, { water });
 		const includeNotes = await isFeatureEnabled(
 			env,
 			"nutrition-intake-notes",
@@ -98,8 +104,10 @@ export async function loader({ request, context }: Route.LoaderArgs) {
 						carbsG: day.goal.carbsG,
 						fatG: day.goal.fatG,
 						fiberG: day.goal.fiberG,
+						...(day.water ? { waterMl: day.water.goalMl } : {}),
 					}
 				: null,
+			...(day.water ? { water: day.water } : {}),
 			totals,
 			items,
 		};

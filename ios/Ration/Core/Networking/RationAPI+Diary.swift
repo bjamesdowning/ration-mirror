@@ -551,7 +551,7 @@ struct FuelDayResponse: Decodable, Sendable {
     let totals: Totals?
     var items: [Item]
     /// Missing on an older Fuel GET. Synthesized Decodable uses decodeIfPresent.
-    let consistency: [ConsistencyDay]?
+    var consistency: [ConsistencyDay]?
     /// Present only while nutrition-water is on.
     var water: Water? = nil
 

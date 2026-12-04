@@ -28,6 +28,7 @@ describe("getClientSafeFlags", () => {
 			nutritionCrossOrgDiary: false,
 			nutritionFastLog: false,
 			nutritionSavedFood: false,
+			nutritionWater: false,
 			nutritionBarcodeDiary: false,
 			nutritionPhotoLog: false,
 			nutritionHealthExport: false,

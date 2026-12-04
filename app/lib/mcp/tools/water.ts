@@ -92,24 +92,18 @@ export function createWaterToolDefs(env: McpToolsEnv) {
 	return [
 		defineSharedTool({
 			name: "log_water",
-			description: `Log water the person says they drank to their Daily Fuel. Pass amount with unit ml, l or fl_oz (US); stored as whole ml, at most ${WATER_LOG_MAX_ML} ml per log and ${WATER_DAY_MAX_ML} ml per day (conflict water_daily_limit). fuelDate (YYYY-MM-DD) logs on another day at local noon. Reuse idempotencyKey on retry. Free, never counts toward the Fuel limit. Needs the person's Fuel consent. Not medical advice.`,
+			description: `Log water the person drank to Fuel. Stored as whole ml (max ${WATER_LOG_MAX_ML} per log, ${WATER_DAY_MAX_ML} per day: water_daily_limit). fuelDate logs at local noon. Reuse idempotencyKey on retry. Free.`,
 			inputSchema: z.object({
 				amount: z.number().positive().max(WATER_LOG_MAX_ML),
 				unit: z.enum(["ml", "l", "fl_oz"]),
 				idempotencyKey: UuidSchema,
-				fuelDate: z
-					.string()
-					.regex(DATE, "Must be YYYY-MM-DD")
-					.optional()
-					.describe("Fuel day (YYYY-MM-DD). Logs at local noon on that day."),
+				fuelDate: z.string().regex(DATE, "Must be YYYY-MM-DD").optional(),
 				occurredAt: z.string().datetime({ offset: true }).optional(),
 				fuelTimeZone: z
 					.string()
 					.max(64)
 					.optional()
-					.describe(
-						"The person's IANA time zone, for example Europe/Dublin. Needed only when Fuel has no zone yet.",
-					),
+					.describe("IANA zone; only if Fuel has none."),
 			}),
 			scopes: ["mcp:nutrition:write"],
 			rateLimitCategory: "mcp_write",
@@ -152,7 +146,7 @@ export function createWaterToolDefs(env: McpToolsEnv) {
 		defineSharedTool({
 			name: "void_water_log",
 			description:
-				"Remove one of the caller's water logs by id (undo). A second call is a no-op.",
+				"Undo one of the caller's water logs by id. Repeat calls are no-ops.",
 			inputSchema: z.object({
 				id: UuidSchema,
 			}),
@@ -181,7 +175,7 @@ export function createWaterToolDefs(env: McpToolsEnv) {
 		}),
 		defineSharedTool({
 			name: "get_water_summary",
-			description: `The caller's water per Fuel day from..to (YYYY-MM-DD, at most ${NUTRITION_SUMMARY_MAX_SPAN_DAYS} days): totalMl, goalMl (null when no water goal) and count. includeLogs adds the live logs (at most 500). Writes nothing.`,
+			description: `Water per Fuel day, from..to (YYYY-MM-DD, max ${NUTRITION_SUMMARY_MAX_SPAN_DAYS} days): totalMl, goalMl, count. includeLogs adds live logs (max 500). Read only.`,
 			inputSchema: z.object({
 				from: z.string().regex(DATE, "Must be YYYY-MM-DD"),
 				to: z.string().regex(DATE, "Must be YYYY-MM-DD"),

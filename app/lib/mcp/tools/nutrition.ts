@@ -298,7 +298,7 @@ export function createNutritionToolDefs(env: McpToolsEnv) {
 					.nullable()
 					.optional()
 					.describe(
-						"Daily water goal in whole ml. Omit to keep the current water goal; null clears it. Sending only waterMl keeps the other targets.",
+						"Water goal, whole ml. Omit keeps; null clears. Alone, keeps other targets.",
 					),
 				effectiveFrom: z
 					.string()

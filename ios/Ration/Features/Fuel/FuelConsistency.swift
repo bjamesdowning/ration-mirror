@@ -49,8 +49,9 @@ enum FuelConsistency {
                 let goal = nutrient.goal(day)
                 let actual = nutrient.actual(day)
                 let positive = hasPositiveTarget(goal)
+                let logged = nutrient.logged(day)
                 let shade = positive
-                    ? FuelMacroShade.level(actual: actual ?? 0, goal: goal ?? 0, logged: day.logged)
+                    ? FuelMacroShade.level(actual: actual ?? 0, goal: goal ?? 0, logged: logged)
                     : nil
                 return Cell(
                     nutrient: nutrient.name,
@@ -59,9 +60,10 @@ enum FuelConsistency {
                     accessibilityLabel: spoken(
                         nutrient: nutrient.name,
                         date: day.date,
-                        logged: day.logged,
+                        logged: logged,
                         actual: actual,
-                        goal: positive ? goal : nil
+                        goal: positive ? goal : nil,
+                        unit: nutrient.spokenUnit
                     )
                 )
             }
@@ -84,7 +86,8 @@ enum FuelConsistency {
         date: String,
         logged: Bool,
         actual: Double?,
-        goal: Double?
+        goal: Double?,
+        unit: String = "grams"
     ) -> String {
         let day = spokenDate(date)
         let roundedGoal = goal.map { Int($0.rounded()) } ?? 0
@@ -95,19 +98,31 @@ enum FuelConsistency {
             return "\(nutrient), \(day), not logged"
         }
         let roundedActual = Int((actual ?? 0).rounded())
-        return "\(nutrient), \(day), \(roundedActual) of \(roundedGoal) grams"
+        return "\(nutrient), \(day), \(roundedActual) of \(roundedGoal) \(unit)"
     }
 
     private struct Nutrient {
         let name: String
         let actual: (FuelDayResponse.ConsistencyDay) -> Double?
         let goal: (FuelDayResponse.ConsistencyDay) -> Double?
+        var logged: (FuelDayResponse.ConsistencyDay) -> Bool = { $0.logged }
+        var spokenUnit = "grams"
     }
 
+    /// Water (nutrition-water) has its own "logged": a day with a water tap.
+    /// The server sends water keys only while the flag is on, so the row is
+    /// absent otherwise. Same Hyper-Green quarters as the macros.
     private static let nutrients: [Nutrient] = [
         Nutrient(name: "Protein", actual: { $0.proteinG }, goal: { $0.goal?.proteinG }),
         Nutrient(name: "Carbs", actual: { $0.carbsG }, goal: { $0.goal?.carbsG }),
         Nutrient(name: "Fat", actual: { $0.fatG }, goal: { $0.goal?.fatG }),
+        Nutrient(
+            name: "Water",
+            actual: { $0.waterMl },
+            goal: { $0.goal?.waterMl },
+            logged: { $0.waterMl != nil },
+            spokenUnit: "millilitres"
+        ),
     ]
 
     private static let gregorian = Calendar(identifier: .gregorian)
@@ -137,7 +152,8 @@ enum FuelConsistency {
     }
 }
 
-/// Three macro rows under the rings. A missing `consistency` key draws nothing.
+/// Macro rows (and Water, with nutrition-water) under the rings. A missing
+/// `consistency` key draws nothing.
 struct FuelConsistencyRows: View {
     let days: [FuelDayResponse.ConsistencyDay]?
 

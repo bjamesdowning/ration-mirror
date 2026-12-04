@@ -500,6 +500,15 @@ struct FuelDayResponse: Decodable, Sendable {
         let carbsG: Double?
         let fatG: Double?
         let fiberG: Double?
+        /// Water goal in ml (nutrition-water). Absent with the flag off.
+        var waterMl: Double? = nil
+    }
+
+    /// The day's water (nutrition-water). Absent with the flag off.
+    struct Water: Decodable, Equatable, Sendable {
+        let totalMl: Int
+        let goalMl: Int?
+        let count: Int
     }
 
     struct Totals: Decodable, Sendable {
@@ -543,12 +552,16 @@ struct FuelDayResponse: Decodable, Sendable {
     var items: [Item]
     /// Missing on an older Fuel GET. Synthesized Decodable uses decodeIfPresent.
     let consistency: [ConsistencyDay]?
+    /// Present only while nutrition-water is on.
+    var water: Water? = nil
 
     struct ConsistencyDay: Decodable, Equatable, Sendable {
         struct MacroGoal: Decodable, Equatable, Sendable {
             let proteinG: Double?
             let carbsG: Double?
             let fatG: Double?
+            /// Water goal in ml (nutrition-water).
+            var waterMl: Double? = nil
         }
 
         let date: String
@@ -557,6 +570,8 @@ struct FuelDayResponse: Decodable, Sendable {
         let carbsG: Double?
         let fatG: Double?
         let goal: MacroGoal?
+        /// Water drunk that day in ml; nil when nothing was logged (nutrition-water).
+        var waterMl: Double? = nil
     }
 }
 

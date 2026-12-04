@@ -19,6 +19,13 @@ final class ClientFlagsDecodingTests: XCTestCase {
         XCTAssertTrue(try decode(#"{"nutritionPhotoLog":true}"#).isNutritionPhotoLogEnabled)
         XCTAssertFalse(try decode(#"{"nutritionFastLog":true}"#).isNutritionHealthExportEnabled)
         XCTAssertTrue(try decode(#"{"nutritionHealthExport":true}"#).isNutritionHealthExportEnabled)
+        XCTAssertFalse(try decode(#"{}"#).isNutritionWaterEnabled)
+        XCTAssertFalse(try decode(#"{"nutritionWater":true}"#).isNutritionWaterEnabled)
+        XCTAssertTrue(
+            try decode(
+                #"{"nutritionWater":true,"nutritionFastLog":true,"nutritionFuelPage":true}"#
+            ).isNutritionWaterEnabled
+        )
     }
 
     func testMissingKeysFailClosed() throws {

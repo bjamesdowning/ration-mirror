@@ -82,6 +82,7 @@ struct ClientFlags: Codable, Sendable, Equatable {
     var nutritionBarcodeDiary: Bool?
     var nutritionPhotoLog: Bool?
     var nutritionHealthExport: Bool?
+    var nutritionWater: Bool?
     var shareExtensionImport: Bool?
 
     static let disabled = ClientFlags()
@@ -109,6 +110,11 @@ struct ClientFlags: Codable, Sendable, Equatable {
     var isNutritionBarcodeDiaryEnabled: Bool { nutritionBarcodeDiary == true }
     var isNutritionPhotoLogEnabled: Bool { nutritionPhotoLog == true }
     var isNutritionHealthExportEnabled: Bool { nutritionHealthExport == true }
+    /// Water in Daily Fuel. The server already ANDs it with nutrition-fuel-page;
+    /// the app checks again so a stale session cannot show the bar alone.
+    var isNutritionWaterEnabled: Bool {
+        nutritionWater == true && isNutritionFuelPageEnabled
+    }
     var isShareExtensionImportEnabled: Bool { shareExtensionImport == true }
 }
 

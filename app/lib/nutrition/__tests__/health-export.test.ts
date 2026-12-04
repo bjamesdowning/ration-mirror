@@ -12,6 +12,7 @@ import {
 	mayOpenHealthStore,
 	planHealthExport,
 	planHealthPurge,
+	planWaterHealthExport,
 	samplesSafeToWrite,
 } from "../health-export";
 import {
@@ -934,6 +935,20 @@ function setup() {
 			verified integer not null,
 			created_at integer not null default 0
 		);
+		create table nutrition_water_log (
+			id text primary key,
+			user_id text not null,
+			fuel_date text not null,
+			amount_ml integer not null,
+			occurred_at integer not null,
+			source text not null,
+			idempotency_key text,
+			health_sync_id text,
+			health_sync_version integer,
+			consent_id text,
+			voided_at integer,
+			created_at integer not null default 0
+		);
 	`);
 	insertIntake(sqlite, {
 		id: "usda",
@@ -1025,6 +1040,34 @@ function insertIntake(
 		);
 }
 
+function insertWater(
+	sqlite: ReturnType<typeof createSqliteD1>["sqlite"],
+	input: {
+		id: string;
+		userId?: string;
+		amountMl?: number;
+		voided?: number | null;
+		occurred?: number;
+	},
+) {
+	sqlite
+		.prepare(
+			`insert into nutrition_water_log (
+				id, user_id, fuel_date, amount_ml, occurred_at, source,
+				health_sync_id, health_sync_version, voided_at, created_at
+			) values (?, ?, '2026-11-09', ?, ?, 'app', ?, 1, ?, ?)`,
+		)
+		.run(
+			input.id,
+			input.userId ?? "user-a",
+			input.amountMl ?? 250,
+			input.occurred ?? recent,
+			`sync-${input.id}`,
+			input.voided ?? null,
+			recent,
+		);
+}
+
 async function grant(sqlite: ReturnType<typeof createSqliteD1>["sqlite"]) {
 	const statement = await getNutritionConsentStatement("intake");
 	sqlite.exec(`
@@ -1066,3 +1109,138 @@ function codeOf(result: unknown): string | undefined {
 	const record = result as { data?: { code?: string }; code?: string };
 	return record.data?.code ?? record.code;
 }
+
+describe("water health export", () => {
+	it("plans one ml sample per live log and a single-id delete per void", () => {
+		const plan = planWaterHealthExport({
+			rows: [
+				{
+					id: "w1",
+					userId: "user-a",
+					amountMl: 250,
+					occurredAt: recent,
+					voidedAt: null,
+					healthSyncId: "sync-w1",
+					healthSyncVersion: 1,
+				},
+				{
+					id: "w2",
+					userId: "user-a",
+					amountMl: 500,
+					occurredAt: recent,
+					voidedAt: recent,
+					healthSyncId: "sync-w2",
+					healthSyncVersion: 1,
+				},
+				{
+					id: "w3",
+					userId: "user-b",
+					amountMl: 330,
+					occurredAt: recent,
+					voidedAt: null,
+					healthSyncId: "sync-w3",
+					healthSyncVersion: 1,
+				},
+			],
+			viewerUserId: "user-a",
+		});
+		expect(plan.samples).toEqual([
+			expect.objectContaining({
+				action: "write",
+				quantityType: "dietaryWater",
+				unit: "ml",
+				value: 250,
+				syncIdentifier: "ration:sync-w1:dietaryWater",
+				foodName: "Water",
+			}),
+		]);
+		expect(plan.deletes).toEqual([
+			{
+				action: "delete",
+				healthSyncId: "sync-w2",
+				syncIdentifiers: ["ration:sync-w2:dietaryWater"],
+			},
+		]);
+		expect(samplesSafeToWrite(plan.samples)).toEqual(plan.samples);
+		const cursor = advanceHealthCursor(emptyHealthCursor(), plan);
+		expect(cursor.deleted).toContain("sync-w2");
+		expect(cursor.written["sync-w1"]).toBe(1);
+		const again = planWaterHealthExport({
+			rows: [],
+			viewerUserId: "user-a",
+			cursor,
+		});
+		expect(again.samples).toEqual([]);
+	});
+
+	it("sends water to web and iOS 1.7.3, never to iOS 1.7.2 or with the flag off", async () => {
+		const { database, sqlite } = setup();
+		await grant(sqlite);
+		await enable(database);
+		insertWater(sqlite, { id: "w1" });
+		insertWater(sqlite, { id: "w2", userId: "user-b" });
+		const water = (pending: { samples: Array<{ quantityType: string }> }) =>
+			pending.samples.filter((item) => item.quantityType === "dietaryWater");
+		const web = await getHealthExportPending(
+			envFor(database),
+			principal,
+			webFlags,
+			{ now },
+		);
+		expect(water(web)).toHaveLength(1);
+		const ios173 = await getHealthExportPending(
+			envFor(database),
+			principal,
+			{ userId: "user-a", clientPlatform: "ios", clientVersion: "1.7.3" },
+			{ now },
+		);
+		expect(water(ios173)).toHaveLength(1);
+		const ios172 = await getHealthExportPending(
+			envFor(database),
+			principal,
+			{ userId: "user-a", clientPlatform: "ios", clientVersion: "1.7.2" },
+			{ now },
+		);
+		expect(water(ios172)).toHaveLength(0);
+		const off = await getHealthExportPending(
+			envFor(
+				database,
+				(key) =>
+					key !== "nutrition-cross-org-diary" && key !== "nutrition-water",
+			),
+			principal,
+			webFlags,
+			{ now },
+		);
+		expect(water(off)).toHaveLength(0);
+		expect(off.samples.length).toBeGreaterThan(0);
+	});
+
+	it("purges water samples even with the water flag off, but not for old iOS", async () => {
+		const { database, sqlite } = setup();
+		await grant(sqlite);
+		insertWater(sqlite, { id: "w1" });
+		insertWater(sqlite, { id: "w2", voided: recent });
+		insertWater(sqlite, { id: "w3", userId: "user-b" });
+		const flagsOff = (key: string) =>
+			key !== "nutrition-cross-org-diary" && key !== "nutrition-water";
+		const purge = await getHealthExportPending(
+			envFor(database, flagsOff),
+			principal,
+			webFlags,
+			{ scope: "all", now },
+		);
+		const ids = purge.deletes.map((item) => item.healthSyncId);
+		expect(ids).toEqual(expect.arrayContaining(["sync-w1", "sync-w2"]));
+		expect(ids).not.toContain("sync-w3");
+		const old = await getHealthExportPending(
+			envFor(database),
+			principal,
+			{ userId: "user-a", clientPlatform: "ios", clientVersion: "1.7.2" },
+			{ scope: "all", now },
+		);
+		expect(old.deletes.map((item) => item.healthSyncId)).not.toContain(
+			"sync-w1",
+		);
+	});
+});

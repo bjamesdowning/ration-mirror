@@ -14,7 +14,15 @@ export const HEALTH_QUANTITY_TYPES = [
 
 export type HealthQuantityType = (typeof HEALTH_QUANTITY_TYPES)[number];
 
-const ALLOWED = new Set<string>(HEALTH_QUANTITY_TYPES);
+/**
+ * Apple Health water (nutrition-water), in millilitres. Kept out of
+ * HEALTH_QUANTITY_TYPES on purpose: a food log never writes it, and iOS below
+ * 1.7.3 never receives it (it would write grams).
+ */
+export const HEALTH_WATER_TYPE = "dietaryWater" as const;
+export type HealthWaterType = typeof HEALTH_WATER_TYPE;
+
+const ALLOWED = new Set<string>([...HEALTH_QUANTITY_TYPES, HEALTH_WATER_TYPE]);
 
 export type HealthExportStatus =
 	| "off"
@@ -57,9 +65,10 @@ export type PlannedHealthSample = {
 	action: "write" | "replace";
 	syncIdentifier: string;
 	syncVersion: number;
-	quantityType: HealthQuantityType;
+	quantityType: HealthQuantityType | HealthWaterType;
 	value: number;
-	unit: "kcal" | "g";
+	unit: "kcal" | "g" | "ml";
+	/** The Fuel log id, or the water log id for a dietaryWater sample. */
 	intakeId: string;
 	healthSyncId: string;
 	occurredAt: string;
@@ -133,7 +142,7 @@ export function emptyHealthCursor(): HealthCursor {
 
 export function healthSyncIdentifier(
 	healthSyncId: string,
-	nutrient: HealthQuantityType,
+	nutrient: HealthQuantityType | HealthWaterType,
 ): string {
 	return `ration:${healthSyncId}:${nutrient}`;
 }
@@ -392,12 +401,112 @@ export function advanceHealthCursor(
 			written[sample.healthSyncId] = sample.syncVersion;
 	}
 	for (const item of plan.deletes) {
-		// A stale-nutrient delete leaves the live line in Health.
-		if (item.syncIdentifiers.length < HEALTH_QUANTITY_TYPES.length) continue;
+		// A stale-nutrient delete leaves the live line in Health. A water log
+		// has one sample, so its single-id delete is a full delete.
+		if (
+			item.syncIdentifiers.length < HEALTH_QUANTITY_TYPES.length &&
+			!isWaterDelete(item)
+		) {
+			continue;
+		}
 		deleted.add(item.healthSyncId);
 		delete written[item.healthSyncId];
 	}
 	return { written, deleted: [...deleted] };
+}
+
+export type HealthWaterRow = {
+	id: string;
+	userId: string;
+	amountMl: number;
+	occurredAt: Date | string | number;
+	voidedAt?: Date | string | number | null;
+	healthSyncId: string | null;
+	healthSyncVersion: number | null;
+};
+
+function isWaterDelete(item: PlannedHealthDelete): boolean {
+	return (
+		item.syncIdentifiers.length > 0 &&
+		item.syncIdentifiers.every((id) => id.endsWith(`:${HEALTH_WATER_TYPE}`))
+	);
+}
+
+function waterDelete(healthSyncId: string): PlannedHealthDelete {
+	return {
+		action: "delete",
+		healthSyncId,
+		syncIdentifiers: [healthSyncIdentifier(healthSyncId, HEALTH_WATER_TYPE)],
+	};
+}
+
+function waterSyncId(row: HealthWaterRow): string | null {
+	const healthSyncId = row.healthSyncId?.trim() ?? "";
+	const version = row.healthSyncVersion;
+	if (!healthSyncId || version == null || !Number.isInteger(version)) {
+		return null;
+	}
+	return healthSyncId;
+}
+
+/**
+ * One dietaryWater sample (ml) per live water log; a voided log deletes its
+ * sample. Water is Person-scoped, so kitchen scope does not apply. The caller
+ * sends water only to iOS 1.7.3+ (or a non-iOS preview).
+ */
+export function planWaterHealthExport(input: {
+	rows: readonly HealthWaterRow[];
+	viewerUserId: string;
+	cursor?: HealthCursor;
+}): Pick<HealthExportPlan, "samples" | "deletes"> {
+	const cursor = input.cursor ?? emptyHealthCursor();
+	const deleted = new Set(cursor.deleted);
+	const samples: PlannedHealthSample[] = [];
+	const deletes: PlannedHealthDelete[] = [];
+	for (const row of input.rows) {
+		if (row.userId !== input.viewerUserId) continue;
+		const healthSyncId = waterSyncId(row);
+		if (!healthSyncId) continue;
+		if (row.voidedAt != null) {
+			if (!deleted.has(healthSyncId)) deletes.push(waterDelete(healthSyncId));
+			continue;
+		}
+		const value = finite(row.amountMl);
+		if (value == null || value <= 0) continue;
+		const version = row.healthSyncVersion as number;
+		const seen = cursor.written[healthSyncId];
+		if (seen != null && seen >= version) continue;
+		samples.push({
+			action: seen == null ? "write" : "replace",
+			syncIdentifier: healthSyncIdentifier(healthSyncId, HEALTH_WATER_TYPE),
+			syncVersion: version,
+			quantityType: HEALTH_WATER_TYPE,
+			value,
+			unit: "ml",
+			intakeId: row.id,
+			healthSyncId,
+			occurredAt: toIso(row.occurredAt),
+			foodName: "Water",
+		});
+	}
+	return { samples, deletes };
+}
+
+/** Purge: delete every water sample Ration could have written for the person. */
+export function planWaterHealthPurge(input: {
+	rows: readonly HealthWaterRow[];
+	viewerUserId: string;
+}): PlannedHealthDelete[] {
+	const seen = new Set<string>();
+	const deletes: PlannedHealthDelete[] = [];
+	for (const row of input.rows) {
+		if (row.userId !== input.viewerUserId) continue;
+		const healthSyncId = waterSyncId(row);
+		if (!healthSyncId || seen.has(healthSyncId)) continue;
+		seen.add(healthSyncId);
+		deletes.push(waterDelete(healthSyncId));
+	}
+	return deletes;
 }
 
 const REFUSED_TYPES = new Set([

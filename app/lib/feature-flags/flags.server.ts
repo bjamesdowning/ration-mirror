@@ -153,6 +153,10 @@ export function applyClientFlagDependencies(
 		result.nutritionFuelPage =
 			result.nutritionFastLog === true && result.nutritionFuelPage === true;
 	}
+	if ("nutritionWater" in result) {
+		result.nutritionWater =
+			result.nutritionFuelPage === true && result.nutritionWater === true;
+	}
 	if ("planFuelActions" in result) {
 		result.planFuelActions =
 			result.nutritionFuelPage === true && result.planFuelActions === true;
@@ -179,7 +183,8 @@ export async function getClientSafeFlags(
 					flag === "nutrition-barcode-diary" ||
 					flag === "nutrition-photo-log" ||
 					flag === "nutrition-health-export" ||
-					flag === "nutrition-fuel-page") &&
+					flag === "nutrition-fuel-page" ||
+					flag === "nutrition-water") &&
 				!nutritionFastLogClientAllowed(context)
 			) {
 				result[clientKey] = false;

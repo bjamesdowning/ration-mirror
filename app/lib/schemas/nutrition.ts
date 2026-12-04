@@ -152,6 +152,40 @@ const goalFiberField = nullableNutrient(
 	z.coerce.number().nonnegative().max(500),
 );
 
+/** Most water a daily goal may hold, in millilitres. Matches the Fuel day cap. */
+export const WATER_GOAL_MAX_ML = 10_000;
+
+/**
+ * Water goal in whole millilitres. Absent keeps the current water goal, null
+ * clears it, and 0 or less is refused (there is no "zero water" target).
+ */
+const goalWaterField = z.preprocess((value) => {
+	if (value === "" || value === undefined) return undefined;
+	if (value === null) return null;
+	return value;
+}, z
+	.union([z.null(), z.coerce.number().int().min(1).max(WATER_GOAL_MAX_ML)])
+	.optional()) as z.ZodType<number | null | undefined>;
+
+/** Any energy, macro, or fibre key sent (null counts; "" or absent does not). */
+function hasMacroKey(data: {
+	dailyEnergyKcal?: number | null;
+	proteinG?: number | null;
+	carbsG?: number | null;
+	carbG?: number | null;
+	fatG?: number | null;
+	fiberG?: number | null;
+}): boolean {
+	return [
+		data.dailyEnergyKcal,
+		data.proteinG,
+		data.carbsG,
+		data.carbG,
+		data.fatG,
+		data.fiberG,
+	].some((value) => value !== undefined);
+}
+
 function countSetGoalNutrients(data: {
 	dailyEnergyKcal?: number | null;
 	proteinG?: number | null;
@@ -184,10 +218,13 @@ const NutritionGoalFieldsObject = z.object({
 });
 
 function requireGoalTarget(
-	data: z.infer<typeof NutritionGoalFieldsObject>,
+	data: z.infer<typeof NutritionGoalFieldsObject> & {
+		waterMl?: number | null;
+	},
 	ctx: z.RefinementCtx,
 ) {
-	if (countSetGoalNutrients(data) < 1) {
+	const water = data.waterMl != null && Number.isFinite(data.waterMl) ? 1 : 0;
+	if (countSetGoalNutrients(data) + water < 1) {
 		ctx.addIssue({
 			code: z.ZodIssueCode.custom,
 			message: "Set at least one nutrient target",
@@ -215,15 +252,32 @@ export const NutritionGoalSchema =
 
 export type NutritionGoalInput = z.infer<typeof NutritionGoalSchema>;
 
-/** POST/PATCH body. Consent is established only through the privacy route. */
+/**
+ * POST/PATCH body. Consent is established only through the privacy route.
+ *
+ * `waterMl` (nutrition-water): absent keeps the current water goal, null
+ * clears it. A body with only `waterMl` (no energy, macro, or fibre key) is a
+ * water-only change: the service carries the other targets forward from the
+ * open goal (`keepOtherTargets: true`).
+ */
 export const NutritionGoalUpsertSchema = NutritionGoalFieldsObject.extend({
 	operationKey: z.string().uuid(),
+	waterMl: goalWaterField,
 })
 	.strict()
-	.superRefine(requireGoalTarget)
+	.superRefine((data, ctx) => {
+		// A water-only clear (`waterMl: null` and no other key) is checked by
+		// the service against the carried-forward targets.
+		if (data.waterMl === null && !hasMacroKey(data)) return;
+		requireGoalTarget(data, ctx);
+	})
 	.transform((data) => ({
 		...normalizeGoalFields(data),
 		operationKey: data.operationKey,
+		...(data.waterMl !== undefined ? { waterMl: data.waterMl } : {}),
+		...(data.waterMl !== undefined && !hasMacroKey(data)
+			? { keepOtherTargets: true as const }
+			: {}),
 	}));
 
 export type NutritionGoalUpsertInput = z.infer<

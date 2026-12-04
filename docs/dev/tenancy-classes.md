@@ -15,7 +15,7 @@ Bob logs breakfast at Shared Home, then switches the active group to his persona
 | Class | Ownership | Org role | Typical tables |
 |-------|-----------|----------|----------------|
 | **Kitchen** | Organization | Required; cascade delete with org | `cargo`, `meal`, `meal_plan`, `supply_*`, `kitchen_event`, credits |
-| **Person** | User | None (user-global) | `nutrition_goal`, `nutrition_consent`, `nutrition_saved_food` |
+| **Person** | User | None (user-global) | `nutrition_goal`, `nutrition_consent`, `nutrition_saved_food`, `nutrition_water_log` |
 | **Person-in-context** | User | Provenance only; nullable after org delete | `nutrition_intake` |
 
 ### ER sketch
@@ -32,6 +32,7 @@ Writers of Person-in-context rows **always** set a non-null org and snapshots at
 |--------|-------|-------|
 | Cargo / Galley / Manifest plan / Supply / credits | Kitchen | Active-group scoped; never merge across orgs |
 | Nutrition goals & consent ledger | Person | One active goal/consent story per user |
+| Daily Fuel water logs (`nutrition-water`) | Person | No organization id. Every read and write is anchored on session `userId`; erased with intake, exported with the diary |
 | Manifest Eat / Quick Eat intake, day totals, calendar history | Person-in-context | Private to `userId`; kitchen is provenance + chip label |
 | Flight Recorder / shared kitchen events | Kitchen | Logistics only — no personal kcal in payloads |
 | API keys / agent registration | Kitchen | Key bound to one org |

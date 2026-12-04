@@ -10,6 +10,20 @@ On the web, open **Hub → Settings → Preferences** (nutrition goals section, 
 
 Goals are **personal to the signed-in user** (not shared with kitchen members). Each person in the same group can set different targets.
 
+## Water (Daily Fuel)
+
+When water tracking is on for your account (it needs the Fuel page), the iPhone **Fuel** page shows a **water bar** beside your rings. It is **free for everyone** and never counts toward the Fuel log limit.
+
+- **Tap** the bar to add your last amount (first time: **250 ml**, or **8 fl oz** with Imperial or Cooking units). **Undo** shows for about five seconds.
+- **Long-press** the bar or tap its **+** badge for presets, a custom amount, and the day's water logs (swipe to delete one).
+- One log can be up to **5,000 ml** and a day up to **10,000 ml**. Taps stay off while you are offline.
+- **Water goal** (optional): set it on **Nutrition Goals** in ml, or in fl oz with Imperial or Cooking units. Ration never suggests a water target. Without a goal the bar shows a dashed outline and **Set water goal**. Past the goal the bar stays full and shows the extra, for example *+300 ml*.
+- With a water goal, the week under the rings gains a **Water** row in the same green quarters as the macros.
+- Water is part of your food tracking: the same **Macro Tracking** consent, private to you, kept about **13 months**, included in your nutrition export, and erased with your intake.
+- **Apple Health** (iPhone 1.7.3 or later, when export is on): each water log is copied as **Dietary Water** in millilitres, and removed if you undo or delete it. Ration asks for water permission the first time you log water.
+
+Agents (MCP): `log_water`, `void_water_log` (needs `confirm: true`), `get_water_summary`; `set_nutrition_goal` accepts `waterMl` (leave it out to keep the current water goal, `null` to clear it).
+
 ## Manifest preference strip
 
 When both **nutrition-manifest** and **nutrition-goals** are on:

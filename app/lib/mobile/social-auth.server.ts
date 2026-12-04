@@ -215,6 +215,88 @@ async function applyAppleDisplayName(
 function isSignupDisabledError(error: unknown): boolean {
 	if (!error || typeof error !== "object") return false;
 	const record = error as { code?: unknown; message?: unknown; body?: unknown };
+	const code =
+		typeof record.code === "string"
+			? record.code
+			: typeof record.body === "object" &&
+					record.body &&
+					"code" in record.body &&
+					typeof (record.body as { code?: unknown }).code === "string"
+				? (record.body as { code: string }).code
+				: "";
+	const message =
+		typeof record.message === "string"
+			? record.message
+			: typeof record.body === "object" &&
+					record.body &&
+					"message" in record.body &&
+					typeof (record.body as { message?: unknown }).message === "string"
+				? (record.body as { message: string }).message
+				: "";
+	return (
+		code === "signup_disabled" ||
+		code === "USER_NOT_FOUND" ||
+		/signup.?disabled|no account found|user not found/i.test(message)
+	);
+}
+
+type SocialAuthFailureStage =
+	| "sign_in_social_error"
+	| "sign_in_social_no_user"
+	| "sign_in_social_missing_user_id";
+
+type SocialAuthLogFields = Record<
+	string,
+	string | number | boolean | undefined
+>;
+
+const LOGGED_ERROR_MESSAGE_MAX = 300;
+const LOGGED_ERROR_STACK_MAX = 1200;
+const EMAIL_IN_TEXT = /[^\s@<>()[\]"',;:]+@[^\s@<>()[\]"',;:]+/g;
+
+function redactEmailsInText(text: string): string {
+	return text.replace(EMAIL_IN_TEXT, (match) => redactEmail(match));
+}
+
+function stringField(value: unknown): string | undefined {
+	return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function capText(text: string, max: number): string {
+	return text.length > max ? `${text.slice(0, max)}...` : text;
+}
+
+/**
+ * Pulls the fields worth logging from a Better Auth / jose / runtime error.
+ * Never includes the ID token, nonce or access token; emails in the message
+ * and stack are masked and both are length-capped.
+ */
+function describeSocialAuthError(error: unknown): SocialAuthLogFields {
+	if (!error || typeof error !== "object") {
+		return {
+			errorName: typeof error,
+			errorMessage:
+				error === undefined || error === null
+					? undefined
+					: capText(
+							redactEmailsInText(String(error)),
+							LOGGED_ERROR_MESSAGE_MAX,
+						),
+		};
+	}
+	const record = error as {
+		name?: unknown;
+		code?: unknown;
+		status?: unknown;
+		statusCode?: unknown;
+		message?: unknown;
+		stack?: unknown;
+		body?: unknown;
+	};
+	const body =
+		record.body !== null && typeof record.body === "object"
+			? (record.body as { code?: unknown; message?: unknown })
+			: undefined;
 	const code = stringField(record.code) ?? stringField(body?.code);
 	const status =
 		typeof record.statusCode === "number"

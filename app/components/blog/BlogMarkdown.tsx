@@ -94,9 +94,51 @@ function Callout({ children }: BlockquoteProps) {
 	);
 }
 
+function isSupadataReferralUrl(href: string | undefined): boolean {
+	if (!href) return false;
+	try {
+		const url = new URL(href, "https://ration.mayutic.com");
+		return url.hostname === "supadata.ai" && url.pathname.startsWith("/r/");
+	} catch {
+		return false;
+	}
+}
+
+type MarkdownLinkProps = {
+	href?: string;
+	children?: ReactNode;
+	title?: string;
+	// biome-ignore lint/suspicious/noExplicitAny: react-markdown node type
+	node?: any;
+	[key: string]: unknown;
+};
+
+function MarkdownLink({ href, children, title, node: _node, ...rest }: MarkdownLinkProps) {
+	if (isSupadataReferralUrl(href)) {
+		return (
+			<a
+				href={href}
+				title={title}
+				{...rest}
+				rel="sponsored noopener"
+				target="_blank"
+			>
+				{children}
+			</a>
+		);
+	}
+
+	return (
+		<a href={href} title={title} {...rest}>
+			{children}
+		</a>
+	);
+}
+
 const COMPONENTS = {
 	code: CodeBlock,
 	blockquote: Callout,
+	a: MarkdownLink,
 };
 
 export function BlogMarkdown({ content }: { content: string }) {

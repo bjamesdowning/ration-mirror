@@ -92,7 +92,7 @@ export const CONTENT_SECURITY_POLICY = [
 	"base-uri 'self'",
 	"form-action 'self'",
 	"frame-ancestors 'none'",
-	"img-src 'self' data: blob:",
+	"img-src 'self' data: blob: https://supadata.ai",
 	"font-src 'self' https://fonts.gstatic.com",
 	"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
 	"script-src 'self' 'unsafe-inline' https://js.stripe.com https://static.cloudflareinsights.com",

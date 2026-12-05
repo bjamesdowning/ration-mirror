@@ -1100,6 +1100,16 @@
   line-height: 1.5;
 }
 
+.splash-supadata-badge {
+  display: inline-block;
+  margin-top: 1.25rem;
+}
+
+.splash-supadata-badge img {
+  width: 9.25rem;
+  height: auto;
+}
+
 .splash-resources {
   display: flex;
   flex-wrap: wrap;

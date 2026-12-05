@@ -1,6 +1,6 @@
 ---
-title: "How Ration turns a recipe video into a meal"
-description: "Paste a TikTok, YouTube or Instagram recipe link into Ration. Supadata gets the captions or a transcript, and you review a meal in Galley that's ready to cook."
+title: "Import a TikTok or YouTube recipe video into Ration"
+description: "Paste a TikTok, YouTube or Instagram recipe link into Ration and get a meal in Galley, ready to review and cook. Supadata pulls the captions or transcript."
 date: 2026-12-05
 dateModified: 2026-12-05
 authorName: "Ration"

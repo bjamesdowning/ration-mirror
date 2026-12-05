@@ -15,6 +15,7 @@ import {
 } from "~/lib/marketing";
 import { CopyPromptButton } from "./CopyPromptButton";
 import { ExplainerVideo } from "./ExplainerVideo";
+import { PoweredBySupadata } from "./PoweredBySupadata";
 import { Reveal } from "./Reveal";
 import { SplashFuelStory } from "./SplashFuelStory";
 import { SplashKitchens } from "./SplashKitchens";
@@ -262,6 +263,8 @@ function CapabilityProof() {
 					</article>
 				))}
 			</div>
+
+			<PoweredBySupadata />
 
 			<Reveal className="splash-resources">
 				<span>Go deeper</span>
